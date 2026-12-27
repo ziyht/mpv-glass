@@ -668,23 +668,39 @@ local function color_item(prop, title)
 	end
 	return {title = title, hint = color_hex(prop), items = items}
 end
+-- 系统字体家族名。mpv 没有列出字体的属性（osd-fonts 在 0.41 里不存在），只能起子进程：macOS 用系统自带的 /usr/bin/osascript 调
+--   CoreText（与 mpv 的 coretext 字体提供程序同一个接口，且不依赖 PATH —— GUI 启动的 mpv 找不到 PATH 里的 fc-list），
+--   其它平台用 fc-list。按顺序尝试，取到非空列表为止；都取不到（或字体提供程序设为 none）时菜单里只留「当前字体」
+local FONT_CMDS = {
+	{'/usr/bin/osascript', '-l', 'JavaScript', '-e', 'ObjC.bindFunction("CTFontManagerCopyAvailableFontFamilyNames",["id",[]]);' ..
+		'ObjC.import("CoreText");var a=$.CTFontManagerCopyAvailableFontFamilyNames(),o=[];' ..
+		'for(var i=0;i<a.count;i++)o.push(ObjC.unwrap(a.objectAtIndex(i)));o.join("\\n")'},
+	{'fc-list', ':', 'family'},
+}
 local SUB_FONT_LIST
+-- 缓存只在一次菜单操作期间有效：菜单的打开/关闭（及切换文件）会让菜单类型属性变化，此时丢弃缓存，下次用到再重新取
+mp.observe_property('user-data/ui_glass/menu/type', nil, function() SUB_FONT_LIST = nil end)
 local function get_font_list()
 	if SUB_FONT_LIST then return SUB_FONT_LIST end
 	local names = {}
-	local res = mp.command_native({name = 'subprocess', capture_stdout = true, playback_only = false,
-		args = {'fc-list', ':', 'family'}})
-	if res and res.status == 0 and res.stdout then
-		for line in res.stdout:gmatch('[^\n]+') do
-			for name in line:gmatch('[^,]+') do
-				name = trim(name):gsub('\\(.)', '%1')
-				if #name > 0 and name:sub(1, 1) ~= '.' then names[name] = true end
+	if mp.get_property('options/sub-font-provider') ~= 'none' then
+		for _, args in ipairs(FONT_CMDS) do
+			local res = mp.command_native({name = 'subprocess', capture_stdout = true, playback_only = false, args = args})
+			if res and res.status == 0 and res.stdout then
+				for line in res.stdout:gmatch('[^\n]+') do
+					for name in line:gmatch('[^,]+') do
+						name = trim(name):gsub('\\(.)', '%1')
+						if #name > 0 and name:sub(1, 1) ~= '.' then names[name] = true end
+					end
+				end
 			end
+			if next(names) then break end
 		end
 	end
 	SUB_FONT_LIST = {}
 	for name in pairs(names) do SUB_FONT_LIST[#SUB_FONT_LIST + 1] = name end
 	table.sort(SUB_FONT_LIST, function(a, b) return a:lower() < b:lower() end)
+	if #SUB_FONT_LIST == 0 then mp.msg.warn('没有取到系统字体列表') end
 	return SUB_FONT_LIST
 end
 local function font_item(title)
@@ -696,6 +712,9 @@ local function font_item(title)
 	end
 	for _, name in ipairs(get_font_list()) do
 		if name ~= cur then items[#items + 1] = set_item(name, 'sub-font', name, false) end
+	end
+	if #items == (cur ~= '' and 1 or 0) then
+		items[#items + 1] = {title = '未取到系统字体列表', value = 'ignore', muted = true, selectable = false, italic = true}
 	end
 	return {title = title, hint = cur, items = items}
 end
@@ -1067,6 +1086,7 @@ end
 
 mp.register_event('file-loaded', function()
 	apply_sub_settings() -- profile 应用完后重套字幕菜单里持久化的设置
+	SUB_FONT_LIST = nil -- 换文件后重新取系统字体列表
 	local path = normalize_path(mp.get_property_native('path'))
 	itable_delete_value(state.history, path)
 	state.history[#state.history + 1] = path
