@@ -1,13 +1,14 @@
 -- 统计页内容显示（2026-12-27，分支 stats-display）
 --
 -- 外观按定稿预览 stats-preview-3col-a7.html / 参考图严格实现：
---   · 只有一个统计页（i / Shift+i）：全量信息、短项合并、超高时可滚动；
---     标题用 payload.title（「统计信息」），内容溢出时用 payload.scroll_title（「统计信息 (UP/DOWN 滚动)」）；
+--   · 只有一个统计页（i / Shift+i）：全量信息、短项合并、无标题行（面板顶部直接从第一行开始）；
+--     内容溢出时整页滚动：UP/DOWN 每次 1 行；鼠标在面板内时滚轮滚动（每格约 3 行，
+--     触控板连续密集事件缩小步进并按帧率限频平滑滚动），内容完整显示或鼠标在面板外时滚轮照旧；
 --   · 字号 f = script-opts/stats.conf 的 font_size_tiers（CSS px；默认 1080 档 30px、2160/2820 档 32px），
 --     行高 1.62f，组间额外 0.75f；内容超高时滚动，不再微缩字号；
---   · 标题与第一行之间 0.55f；列间距 1.1f；上/左边距 0.56f；内边距左右 1.24f、上下 0.76f；
+--   · 列间距 1.1f；上/左边距 0.56f；内边距左右 1.24f、上下 0.76f；
 --   · 圆角 0.58f；底板贴合内容宽度，最大 97.8% 宽、最大 100%-2×0.56f 高；
---   · 字体 PingFang SC：正文/标签/分类 Medium(500)，标题与当前刷新率 Semibold(600)；标签不透明度 0.98、正文 1；
+--   · 字体 PingFang SC：正文/标签/分类 Medium(500)，当前刷新率 Semibold(600)；标签不透明度 0.98、正文 1；
 --   · 光晕为两层柔和深色阴影（0 0 0.22f 黑 50% + 0 0 0.5f 黑 32%，只做模糊字形剪影、无描边），
 --     边缘渐淡、不贴边不窄深；
 --   · 颜色：文字白，分类按 ICC 校准为 ASS b9a546（sRGB 核心≈#5fd8f2，raw≈参考图），当前刷新率 #a8f1ff，
@@ -17,7 +18,9 @@
 --     液态风格不叠暗色填充，保留着色器折射 / 亮边 / 透明白色高光；统计页底板另按
 --     script-opts/stats.conf 的 stats_panel_* 参数走独立材质（轻模糊≈0.09f + saturate 1.2 +
 --     白色竖向渐变 .16→.04@45%→.12），只作用于统计页 rect，其它底板参数不变；
---   · 面板内容超高时整页滚动（预览 .stats 的 overflow:auto 行为）；值过长按宽度换行。
+--   · 面板内容超高时整页滚动（预览 .stats 的 overflow:auto 行为）；值过长按宽度换行；
+--     滚轮只在“内容溢出且指针在实际底板矩形（含边距）内”时登记 cursor zone 接管，不穿透到
+--     音量/快进等原有 WHEEL 绑定或其它 ui_glass 滚轮元素；菜单（render_order 1001）后登记，菜单内滚动优先。
 --
 -- scripts/stats.lua 只负责采集 mpv 属性与按键并把 rows 发过来；本文件只负责显示。
 
@@ -44,12 +47,20 @@ local DOT_PAD_EM = 0.12
 local COL_GAP_EM = 1.1
 local LINE_HEIGHT_EM = 1.62
 local GROUP_GAP_EM = 0.75
-local TITLE_GAP_EM = 0.55
 local PAD_Y_EM = 1.5 / 1.98
 local PAD_X_EM = 1.24
 local MARGIN_EM = 1.1 / 1.98
 local RADIUS_EM = 1.15 / 1.98
 local MAX_WIDTH_RATIO = 0.978
+
+-- 鼠标滚轮：慢速/孤立一格按 3 行；触控板连续密集事件（间隔 < 60ms）每事件缩到 0.25 行，
+-- 并以 60fps 定时器限频、把目标位置缓动到当前 scroll_y（每帧最多 1.5 行），避免一次跳到底。
+local WHEEL_NOTCH_LINES = 3
+local WHEEL_FINE_LINES = 0.25
+local WHEEL_FINE_INTERVAL = 0.06
+local WHEEL_FRAME_INTERVAL = 1 / 60
+local WHEEL_EASE = 0.35
+local WHEEL_MAX_STEP_LINES = 1.5
 
 -- libass 的 \fs 是字体行高式的字号，同样 \fs 下 PingFang SC 的字形宽度约为 CSS px 的 0.717 倍。
 -- 53 / 38 ≈ 1.3947：f=38(CSS px) → \fs53 时实测中文字宽 38px、整行宽度与浏览器 CSS 结果一致；
@@ -73,7 +84,6 @@ local HALO_BORDER2_EM = 0
 
 local STYLE_BODY = { color = COLOR_WHITE, opacity = OPACITY_ITEM, font = FONT_MEDIUM, bold = false }
 local STYLE_CAT = { color = COLOR_CAT, opacity = 1, font = FONT_MEDIUM, bold = false }
-local STYLE_TITLE = { color = COLOR_WHITE, opacity = 1, font = FONT_SEMIBOLD, bold = false }
 local STYLE_HL = { color = COLOR_HL, opacity = 1, font = FONT_SEMIBOLD, bold = false }
 local STYLE_SUB = { color = COLOR_WHITE, opacity = OPACITY_SUB, font = FONT_MEDIUM, bold = false }
 local STYLE_DOT = { color = COLOR_WHITE, opacity = OPACITY_DOT, font = FONT_MEDIUM, bold = false }
@@ -295,27 +305,103 @@ function Stats:init()
 	self.scroll_y = 0
 	self.layout = nil
 	self.layout_dirty = true
-	self._scroll_title_active = false
+	self._wheel_target = nil
+	self._wheel_last_time = nil
+	self._wheel_timer = mp.add_timeout(WHEEL_FRAME_INTERVAL, function() self:_wheel_tick() end)
+	self._wheel_timer:kill()
+	self:register_disposer(function()
+		if self._wheel_timer then self._wheel_timer:kill() end
+	end)
 end
 
 function Stats:get_visibility() return self.enabled and 1 or 0 end
 
 function Stats:on_display()
+	self:_cancel_wheel()
 	self.layout = nil
 	self.layout_dirty = true
-	self._scroll_title_active = false
 	request_render()
 end
 
----@param data table {page?: string, title?: string, rows: {cat?: string, items: {label?: string, value?: string, warn?: boolean}[]}[]}
+function Stats:_cancel_wheel()
+	if self._wheel_timer then self._wheel_timer:kill() end
+	self._wheel_target = nil
+	self._wheel_last_time = nil
+end
+
+-- 滚轮目标是 scroll_y 的最终落点；定时器每帧靠近一次并 request_render（60fps 限频）。
+function Stats:_wheel_tick()
+	local L = self:ensure_layout()
+	local target = self._wheel_target
+	if not L or target == nil then
+		if self._wheel_timer then self._wheel_timer:kill() end
+		self._wheel_target = nil
+		return
+	end
+	local max_scroll = L.max_scroll or 0
+	if max_scroll <= 0 then
+		self:_cancel_wheel()
+		if self.scroll_y ~= 0 then
+			self.scroll_y = 0
+			request_render()
+		end
+		return
+	end
+	target = clamp(0, target, max_scroll)
+	self._wheel_target = target
+	local diff = target - self.scroll_y
+	if math.abs(diff) < 0.5 then
+		if self.scroll_y ~= target then
+			self.scroll_y = target
+			request_render()
+		end
+		if self._wheel_timer then self._wheel_timer:kill() end
+		self._wheel_target = nil
+		return
+	end
+	local step = diff * WHEEL_EASE
+	local max_step = WHEEL_MAX_STEP_LINES * L.line_h
+	if step > max_step then step = max_step
+	elseif step < -max_step then step = -max_step end
+	if math.abs(step) > math.abs(diff) then step = diff end
+	self.scroll_y = clamp(0, self.scroll_y + step, max_scroll)
+	request_render()
+	if self._wheel_timer then
+		self._wheel_timer.timeout = WHEEL_FRAME_INTERVAL
+		self._wheel_timer:resume()
+	end
+end
+
+-- direction: +1 向下滚（内容上移，scroll_y 增大），-1 向上滚。
+function Stats:wheel_scroll(direction)
+	if self.destroyed or not self.enabled then return end
+	direction = tonumber(direction)
+	if not direction or direction == 0 then return end
+	local L = self:ensure_layout()
+	if not L then return end
+	local max_scroll = L.max_scroll or 0
+	if max_scroll <= 0 then return end
+	local now = mp.get_time()
+	local dt = self._wheel_last_time and (now - self._wheel_last_time) or math.huge
+	local lines = (dt < WHEEL_FINE_INTERVAL) and WHEEL_FINE_LINES or WHEEL_NOTCH_LINES
+	local base = self._wheel_target or self.scroll_y
+	self._wheel_target = clamp(0, base + direction * lines * L.line_h, max_scroll)
+	self._wheel_last_time = now
+	-- 定时器在跑时只更新目标值，由 60fps tick 统一推进/刷新；空闲时立即开始缓动。
+	if not (self._wheel_timer and self._wheel_timer:is_enabled()) then
+		self:_wheel_tick()
+	end
+end
+
+---@param data table {page?: string, rows: {cat?: string, items: {label?: string, value?: string, warn?: boolean}[]}[]}
 function Stats:update_data(data)
 	if type(data) ~= 'table' or type(data.rows) ~= 'table' then return end
-	local page_id = tostring(data.page or data.title or '') .. '|' .. tostring(data.mode or '')
+	local page_id = tostring(data.page or '') .. '|' .. tostring(data.mode or '')
 	if page_id ~= self.page_id then
 		self.page_id = page_id
 		self.scroll_y = 0
+		self:_cancel_wheel()
 	end
-	self._scroll_title_active = false
 	self.data = data
 	self.layout_dirty = true
 	request_render()
@@ -324,6 +410,7 @@ end
 function Stats:scroll_by(delta)
 	delta = tonumber(delta)
 	if not delta or delta == 0 then return end
+	self:_cancel_wheel()
 	local L = self:ensure_layout()
 	if not L then return end
 	local max_scroll = L.max_scroll or 0
@@ -353,7 +440,6 @@ function Stats:ensure_layout()
 	local line_h = LINE_HEIGHT_EM * f
 	local col_gap = COL_GAP_EM * f
 	local group_gap = GROUP_GAP_EM * f
-	local title_gap = TITLE_GAP_EM * f
 	local pad_x = PAD_X_EM * f
 	local pad_y = PAD_Y_EM * f
 	local margin = MARGIN_EM * f
@@ -375,9 +461,6 @@ function Stats:ensure_layout()
 	local max_h = math.max(1, area_h - 2 * margin)
 
 	local rows = self.data.rows or {}
-	local base_title = tostring(self.data.title or '')
-	local scroll_title = tostring(self.data.scroll_title or '')
-	local title = (self._scroll_title_active and scroll_title ~= '') and scroll_title or base_title
 
 	-- 第一遍：tokenize，测量三列内容宽度
 	local row_specs = {}
@@ -410,29 +493,18 @@ function Stats:ensure_layout()
 		end
 	end
 
-	local title_tokens = {}
-	if title ~= '' then
-		local title_style = { color = COLOR_WHITE, opacity = 1, font = FONT_SEMIBOLD, bold = false, ass_size = ass_size }
-		add_words(title_tokens, title, title_style, 0, space_w)
-	end
-	local title_nat_w = natural_tokens_width(title_tokens)
-
 	local grid_nat = cat_w + col_gap + item_w + col_gap + value_w
-	local natural_inner = math.max(grid_nat, title_nat_w)
+	local natural_inner = grid_nat
 	local natural_outer = 2 * pad_x + natural_inner
 	local panel_w = math.min(max_w, natural_outer)
 	local inner_w = math.max(1, panel_w - 2 * pad_x)
 	local col3_w = math.max(1, inner_w - cat_w - col_gap - item_w - col_gap)
 
-	-- 标题折行与高度（CSS h2: line-height 1.62, margin-bottom .55em）
-	local title_lines = wrap_tokens(title_tokens, inner_w)
-	local title_h = math.max(1, #title_lines) * line_h
-
-	-- 第二遍：按列宽折行并安排纵向位置
+	-- 第二遍：按列宽折行并安排纵向位置（无标题行，面板顶部直接从第一行开始）
 	local panel_x = area_x + margin
 	local panel_y = area_y + margin
 	local content_top = panel_y + pad_y
-	local rows_start = content_top + title_h + title_gap
+	local rows_start = content_top
 	local y = rows_start
 	local laid_rows = {}
 	local prev_laid_cat = nil
@@ -448,7 +520,8 @@ function Stats:ensure_layout()
 			cat = spec.cat,
 			show_cat = spec.show_cat,
 			first_label = spec.first_label,
-			row_top = y,
+			-- 相对面板顶部的坐标（render 再叠加 panel_y - scroll_y，避免把 panel_y 算两次）
+			row_top = y - panel_y,
 			row_height = row_height,
 			lines = lines,
 		}
@@ -461,18 +534,15 @@ function Stats:ensure_layout()
 	if row_count > 0 then
 		content_h = (y - panel_y) + pad_y
 	else
-		content_h = pad_y + title_h + pad_y
+		content_h = pad_y + pad_y
 	end
 	local panel_h = math.min(max_h, content_h)
 	local max_scroll = math.max(0, content_h - panel_h)
-	-- 内容超出可用高度时标题改用“统计信息 (UP/DOWN 滚动)”（按该标题重新排一次版）。
-	if max_scroll > 0 and scroll_title ~= '' and not self._scroll_title_active then
-		self._scroll_title_active = true
-		self.layout = nil
-		return self:ensure_layout()
-	end
 	if self.scroll_y > max_scroll then self.scroll_y = max_scroll end
 	if self.scroll_y < 0 then self.scroll_y = 0 end
+	if self._wheel_target then
+		self._wheel_target = clamp(0, self._wheel_target, max_scroll)
+	end
 
 	local col1_x = panel_x + pad_x
 	local col2_x = col1_x + cat_w + col_gap
@@ -480,13 +550,12 @@ function Stats:ensure_layout()
 
 	local layout = {
 		f = f, ass_size = ass_size, line_h = line_h, col_gap = col_gap, group_gap = group_gap,
-		title_gap = title_gap, pad_x = pad_x, pad_y = pad_y, margin = margin, radius = radius,
+		pad_x = pad_x, pad_y = pad_y, margin = margin, radius = radius,
 		cat_w = cat_w, item_w = item_w, value_w = value_w, col3_w = col3_w, inner_w = inner_w,
 		space_w = space_w, scroll_step = scroll_step,
 		panel_x = panel_x, panel_y = panel_y,
 		panel_w = panel_w, panel_h = panel_h, content_h = content_h, max_scroll = max_scroll,
 		panel_bx = panel_x + panel_w, panel_by = panel_y + panel_h,
-		title_top = content_top, title_lines = title_lines, title_h = title_h,
 		rows_start = rows_start, rows = laid_rows,
 		col1_x = col1_x, col2_x = col2_x, col3_x = col3_x,
 		col1_clip_x = col2_x - col_gap * 0.25, col2_clip_x = col3_x - col_gap * 0.25,
@@ -508,6 +577,14 @@ function Stats:render()
 	local x1, y1 = round(px1), round(py1)
 	local x2, y2 = round(px1 + L.panel_w), round(py1 + L.panel_h)
 	if x2 <= x1 or y2 <= y1 then return nil end
+
+	-- 仅当内容可滚动时，在实际底板矩形（含面板边距）内登记滚轮 zone；
+	-- 位置在顶/底仍保持登记以占用滚轮、不穿透到音量/快进。
+	if (L.max_scroll or 0) > 0 then
+		local hitbox = { ax = x1, ay = y1, bx = x2, by = y2 }
+		cursor:zone('wheel_down', hitbox, function() self:wheel_scroll(1) end)
+		cursor:zone('wheel_up', hitbox, function() self:wheel_scroll(-1) end)
+	end
 
 	-- 玻璃底板：与 Menu.lua 相同的 Glass.plate 调用；经典风格在真模糊底板上再叠一层接近
 	-- 预览 rgba(22,24,30,.42) 的暗罩；液态玻璃不叠暗罩，保留着色器折射/亮边。
@@ -579,15 +656,6 @@ function Stats:render()
 			cursor = cursor + (tok.gap_before or 0)
 			draw_text(cursor, center_y, tok.text, tok.style, tok.style.opacity)
 			cursor = cursor + tok.width
-		end
-	end
-
-	-- 标题（随整页一起滚动；与网页预览的 .stats 滚动容器一致）
-	local title_first_center = content_y0 + L.pad_y + L.line_h / 2
-	for li, line in ipairs(L.title_lines) do
-		local center_y = title_first_center + (li - 1) * L.line_h
-		if center_y + L.line_h >= y1 and center_y - L.line_h <= y2 then
-			draw_tokens_line(line, L.col1_x, center_y)
 		end
 	end
 

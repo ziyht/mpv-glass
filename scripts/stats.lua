@@ -674,11 +674,7 @@ local function build_stats_page()
     local a = collect_audio()
     if a then add_audio_rows(rows, a) end
 
-    return {
-        page = "__stats", mode = "stats",
-        title = "统计信息", scroll_title = "统计信息 (UP/DOWN 滚动)",
-        rows = rows,
-    }
+    return {page = "__stats", mode = "stats", rows = rows}
 end
 
 -- ── 其余分页（保留原有按键 / 内容顺序，也同样交给 ui_glass 画） ─────────────
