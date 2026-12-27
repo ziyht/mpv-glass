@@ -12,9 +12,10 @@
 --      把整理好的三列（分类 / 项 / 值）分组通过 script-message 发给 ui_glass，
 --      由 scripts/ui_glass/elements/Stats.lua 用菜单同款玻璃底板、字体、
 --      stats.conf 的 font_size_tiers 字号分档、光晕和行高画出来（经典 / 液态玻璃都跟随全局风格）。关闭时通知 ui_glass 移除元素。
---   2. 默认页（i，MERGED.default，19 行）：相关短项合并成一行（「· 标签 值」）；
---      详细页（Shift+i，PLAIN.detail，33 行）：一项一行、可上下滚动、不省略。
---      行内容 / 分组 / 合并方式照搬用户定稿的网页预览，数值全部实时读 mpv 属性。
+--   2. 默认页（i，MERGED.default，19 行）与详细页（Shift+i，33 项）共用同一套合并规则：
+--      同一分类里的相邻短项合并成一行（「值 · 标签 值」），合并后会在 1920 宽窗口下换行的长项单独成行。
+--      默认页保持定稿预览的 19 行结构；详细页保留全部 33 项并合并短项、可上下滚动不省略。
+--      数值全部实时读 mpv 属性。
 --   3. 中文标签；分类青色、文字白色带光晕；刷新率写作「120.042fps(23.976fps)」，
 --      当前刷新率（括号前）更亮青色并加粗；丢帧不为 0 等异常值橙色。
 --   4. 本机路径只显示文件名；滤镜只显示名字，不显示本机路径 / 参数。
@@ -231,6 +232,48 @@ end
 
 local function add_single(rows, cat, label, value, warn)
     add_row(rows, cat, single_items(label, value, warn))
+end
+
+-- 默认页 / 详细页共用的合并规则：同一分类里的相邻短项合并到一行（「· 标签 值」）；
+-- 只有合并后在 1920×1080 窗口下会超出值列宽度的长项才拆回单独成行。
+-- 估算按 em 计（CJK 1em，ASCII 约 0.55em）；1920 宽值列上限约 48em，留一点余量取 44em。
+local MERGE_MAX_EM = 44
+local function text_em_width(s)
+    s = tostring(s or "")
+    local em = 0
+    for i = 1, #s do
+        local b = s:byte(i)
+        if b < 0x80 then
+            em = em + 0.55
+        elseif b >= 0xC0 then
+            em = em + 1
+        end
+    end
+    return em
+end
+
+local function items_merge_em(items)
+    local em = 0
+    for i, it in ipairs(items) do
+        if i > 1 then em = em + 0.9 + text_em_width(it.label) end
+        em = em + text_em_width(it.value)
+    end
+    return em
+end
+
+local function add_group(rows, cat, specs)
+    local items = {}
+    for _, spec in ipairs(specs) do
+        add_item(items, spec[1], spec[2], spec[3])
+    end
+    if #items == 0 then return end
+    if #items == 1 or items_merge_em(items) <= MERGE_MAX_EM then
+        add_row(rows, cat, items)
+    else
+        for _, it in ipairs(items) do
+            add_single(rows, cat, it.label, it.value, it.warn)
+        end
+    end
 end
 
 local function drop_warn(value)
@@ -562,92 +605,113 @@ local function collect_audio()
     return a
 end
 
--- ── 默认页 / 详细页（照搬定稿预览的 MERGED.default / PLAIN.detail） ─────────
+-- ── 默认页 / 详细页（合并短项；默认页结构照搬定稿预览的 MERGED.default） ─────
+
+-- 以下分组函数由默认页和详细页共用，避免两套合并规则。
+
+local function add_file_common_rows(rows, f)
+    add_single(rows, "文件", "文件名", f.filename)
+    add_single(rows, "文件", "章节", f.chapter)
+    add_group(rows, "文件", {
+        {"大小", f.size},
+        {"缓存", f.cache},
+        {"格式", f.format},
+    })
+end
+
+local function add_display_common_rows(rows, d)
+    add_group(rows, "显示", {
+        {"输出", d.output},
+        {"上下文", d.context},
+    })
+    add_single(rows, "显示", "音画同步", d.avsync)
+    add_single(rows, "显示", "刷新率", d.refresh)
+    add_group(rows, "显示", {
+        {"解码丢帧", d.dec_drops, drop_warn(d.dec_drops)},
+        {"输出丢帧", d.out_drops, drop_warn(d.out_drops)},
+    })
+end
+
+local function add_brightness_row(rows, d, max_label)
+    add_group(rows, "显示", {
+        {"显示亮度", d.brightness_display},
+        {max_label, d.brightness_max},
+    })
+end
+
+local function add_video_rows(rows, v, detail)
+    local codec = detail and v.codec_long or v.codec_short
+    local pixel_label = detail and "像素格式" or "格式"
+    local color = detail and v.color_long or v.color_short
+    add_group(rows, "视频", {
+        {"编码", codec},
+        {"硬解", v.hwdec},
+    })
+    add_group(rows, "视频", {
+        {"分辨率", v.res},
+        {"帧率", v.fps},
+    })
+    add_group(rows, "视频", {
+        {pixel_label, v.pixel},
+        {"色彩", color},
+    })
+    if detail then
+        add_group(rows, "视频", {
+            {"码率", v.bitrate},
+            {"滤镜", v.filters},
+        })
+    else
+        add_single(rows, "视频", "码率", v.bitrate)
+        add_single(rows, "视频", "滤镜", v.filters)
+    end
+end
+
+local function add_audio_rows(rows, a, detail)
+    if detail then
+        add_group(rows, "音频", {
+            {"编码", a.codec_long},
+            {"输出", a.ao},
+        })
+        add_group(rows, "音频", {
+            {"设备", a.device},
+            {"声道", a.channels},
+            {"格式", a.format},
+        })
+    else
+        add_single(rows, "音频", "编码", a.codec_short)
+        add_group(rows, "音频", {
+            {"设备", a.device},
+            {"声道", a.channels},
+        })
+    end
+    add_group(rows, "音频", {
+        {"采样率", a.samplerate},
+        {"码率", a.bitrate},
+    })
+end
 
 local function build_default_glass()
     local rows = {}
 
     -- 文件
-    local f = collect_file()
-    add_single(rows, "文件", "文件名", f.filename)
-    add_single(rows, "文件", "章节", f.chapter)
-    do
-        local items = {}
-        add_item(items, "大小", f.size)
-        add_item(items, "缓存", f.cache)
-        add_item(items, "格式", f.format)
-        add_row(rows, "文件", items)
-    end
+    add_file_common_rows(rows, collect_file())
 
     -- 显示
     local d = collect_display()
-    do
-        local items = {}
-        add_item(items, "输出", d.output)
-        add_item(items, "上下文", d.context)
-        add_row(rows, "显示", items)
-    end
-    add_single(rows, "显示", "音画同步", d.avsync)
-    add_single(rows, "显示", "刷新率", d.refresh)
-    do
-        local items = {}
-        add_item(items, "解码丢帧", d.dec_drops, drop_warn(d.dec_drops))
-        add_item(items, "输出丢帧", d.out_drops, drop_warn(d.out_drops))
-        add_row(rows, "显示", items)
-    end
+    add_display_common_rows(rows, d)
     for _, ft in ipairs(d.frames) do
         add_single(rows, "显示", ft.label, ft.value)
     end
     add_single(rows, "显示", "画面", d.screen_default)
-    do
-        local items = {}
-        add_item(items, "显示亮度", d.brightness_display)
-        add_item(items, "最大内容亮度", d.brightness_max)
-        add_row(rows, "显示", items)
-    end
+    add_brightness_row(rows, d, "最大内容亮度")
 
     -- 视频
     local v = collect_video()
-    if v then
-        do
-            local items = {}
-            add_item(items, "编码", v.codec_short)
-            add_item(items, "硬解", v.hwdec)
-            add_row(rows, "视频", items)
-        end
-        do
-            local items = {}
-            add_item(items, "分辨率", v.res)
-            add_item(items, "帧率", v.fps)
-            add_row(rows, "视频", items)
-        end
-        do
-            local items = {}
-            add_item(items, "格式", v.pixel)
-            add_item(items, "色彩", v.color_short)
-            add_row(rows, "视频", items)
-        end
-        add_single(rows, "视频", "码率", v.bitrate)
-        add_single(rows, "视频", "滤镜", v.filters)
-    end
+    if v then add_video_rows(rows, v, false) end
 
     -- 音频
     local a = collect_audio()
-    if a then
-        add_single(rows, "音频", "编码", a.codec_short)
-        do
-            local items = {}
-            add_item(items, "设备", a.device)
-            add_item(items, "声道", a.channels)
-            add_row(rows, "音频", items)
-        end
-        do
-            local items = {}
-            add_item(items, "采样率", a.samplerate)
-            add_item(items, "码率", a.bitrate)
-            add_row(rows, "音频", items)
-        end
-    end
+    if a then add_audio_rows(rows, a, false) end
 
     return {page = "__default", mode = "merged", title = "统计信息", rows = rows}
 end
@@ -656,54 +720,30 @@ local function build_detail_glass()
     local rows = {}
 
     -- 文件
-    local f = collect_file()
-    add_single(rows, "文件", "文件名", f.filename)
-    add_single(rows, "文件", "章节", f.chapter)
-    add_single(rows, "文件", "大小", f.size)
-    add_single(rows, "文件", "格式", f.format)
-    add_single(rows, "文件", "缓存", f.cache)
+    add_file_common_rows(rows, collect_file())
 
     -- 显示
     local d = collect_display()
-    add_single(rows, "显示", "输出", d.output)
-    add_single(rows, "显示", "上下文", d.context)
-    add_single(rows, "显示", "音画同步", d.avsync)
-    add_single(rows, "显示", "刷新率", d.refresh)
-    add_single(rows, "显示", "解码丢帧", d.dec_drops, drop_warn(d.dec_drops))
-    add_single(rows, "显示", "输出丢帧", d.out_drops, drop_warn(d.out_drops))
+    add_display_common_rows(rows, d)
+    local frame_specs = {}
     for _, ft in ipairs(d.frames) do
-        add_single(rows, "显示", ft.label, ft.value)
+        frame_specs[#frame_specs + 1] = {ft.label, ft.value}
     end
+    add_group(rows, "显示", frame_specs)
     add_single(rows, "显示", "画面", d.screen_detail)
-    add_single(rows, "显示", "像素格式", d.target_pixel)
-    add_single(rows, "显示", "色彩", d.target_color)
-    add_single(rows, "显示", "显示亮度", d.brightness_display)
-    add_single(rows, "显示", "最大亮度", d.brightness_max)
+    add_group(rows, "显示", {
+        {"像素格式", d.target_pixel},
+        {"色彩", d.target_color},
+    })
+    add_brightness_row(rows, d, "最大亮度")
 
     -- 视频
     local v = collect_video()
-    if v then
-        add_single(rows, "视频", "编码", v.codec_long)
-        add_single(rows, "视频", "硬解", v.hwdec)
-        add_single(rows, "视频", "分辨率", v.res)
-        add_single(rows, "视频", "帧率", v.fps)
-        add_single(rows, "视频", "像素格式", v.pixel)
-        add_single(rows, "视频", "色彩", v.color_long)
-        add_single(rows, "视频", "码率", v.bitrate)
-        add_single(rows, "视频", "滤镜", v.filters)
-    end
+    if v then add_video_rows(rows, v, true) end
 
     -- 音频
     local a = collect_audio()
-    if a then
-        add_single(rows, "音频", "编码", a.codec_long)
-        add_single(rows, "音频", "输出", a.ao)
-        add_single(rows, "音频", "设备", a.device)
-        add_single(rows, "音频", "声道", a.channels)
-        add_single(rows, "音频", "格式", a.format)
-        add_single(rows, "音频", "采样率", a.samplerate)
-        add_single(rows, "音频", "码率", a.bitrate)
-    end
+    if a then add_audio_rows(rows, a, true) end
 
     return {page = "__detail", mode = "detail", title = "详细信息 (UP/DOWN 滚动)", rows = rows}
 end
