@@ -18,6 +18,9 @@ function open_command_menu(data, opts)
 		if type(menu.root.callback) == 'table' then
 			---@diagnostic disable-next-line: deprecated
 			mp.commandv(unpack(itable_join({'script-message-to'}, menu.root.callback, {utils.format_json(event)})))
+		elseif event.type == 'close' and data.on_focus and data.on_focus ~= 'callback' then
+			-- 菜单关闭时也执行一次 on_focus（取消尚未结束的悬停预览）
+			run_command(data.on_focus)
 		elseif event.type == 'activate' then
 			-- Modifiers and actions are not available on basic non-callback mode menus.
 			-- `alt` modifier should activate without closing the menu.
@@ -44,7 +47,9 @@ function toggle_menu_with_items(opts)
 	if Menu:is_open('menu') then
 		Menu:close()
 	else
-		open_command_menu({type = 'menu', items = get_menu_items(), search_submenus = true}, opts)
+		-- on_focus：没有 preview 命令的项获得焦点（或菜单关闭）时执行的命令，这里用来取消字幕设置的悬停预览
+		open_command_menu({type = 'menu', items = get_menu_items(), search_submenus = true,
+			on_focus = 'script-message-to ui_glass subtitle-menu restore'}, opts)
 	end
 end
 

@@ -2160,6 +2160,18 @@ function Menu:render()
 		parent_menu = parent_menu.parent_menu
 	end
 
+	-- 2026-12-27 patch: 焦点项（当前这一级选中的项：键盘选中或鼠标悬停，换项时 mouse_nav 也会写 selected_index）变化时触发 root.on_focus：
+	--   该项有 preview 命令就执行它（悬停预览），否则执行 on_focus 本身（取消预览）。放在 render 末尾，鼠标快速划过多项时自然按帧节流。
+	local index = self.current.selected_index
+	local item = index and self.current.items[index]
+	if item ~= self.focus_item and not self.is_closing then
+		self.focus_item = item
+		if self.root.on_focus then
+			self:command_or_event(item and item.preview or self.root.on_focus, {},
+				{type = 'focus', value = item and item.preview, index = index, menu_id = self.current.id})
+		end
+	end
+
 	return ass
 end
 

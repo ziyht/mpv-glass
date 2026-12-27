@@ -623,8 +623,10 @@ end
 local function sub_cmd(action, key, value)
 	return 'script-message-to ui_glass subtitle-menu ' .. action .. ' ' .. key .. ' ' .. hex_encode(value)
 end
+-- 候选项（数值档位、颜色、字体、开关）带 preview：鼠标悬停 / 键盘选中即临时套用，移开恢复，点击才正式设置并保存
 local function set_item(title, key, value, active, hint)
-	return {title = title, hint = hint, value = sub_cmd('set', key, value), active = active, keep_open = true}
+	return {title = title, hint = hint, value = sub_cmd('set', key, value), preview = sub_cmd('preview', key, value),
+		active = active, keep_open = true}
 end
 local function step_item(title, key, delta, hint)
 	return {title = title, hint = hint, value = sub_cmd('step', key, delta), keep_open = true}
@@ -711,6 +713,7 @@ function get_subtitle_menu_items()
 	local ass_on = ass ~= 'force'
 	local style_footnote = '纯文本字幕（SRT 等）：字体、字号、粗斜体、颜色、描边、阴影设置全部生效。'
 		.. 'ASS 字幕：开启「使用字幕自带样式」时保持原有样式，关闭后上述设置才对 ASS 字幕生效。'
+		.. '悬停或移到候选值上即预览，移开恢复，点击才保存。'
 	return {
 		{title = '选择字幕', hint = '轨道 / 外挂 / 在线', icon = 'chevron_right', value = 'script-binding ui_glass/subtitles'},
 		{title = '字幕延迟', hint = delay == 0 and '0 秒' or ((delay > 0 and '+' or '') .. fmt_num(delay) .. ' 秒'),
@@ -737,7 +740,8 @@ function get_subtitle_menu_items()
 		}},
 		{title = '位置与缩放', footnote = '「垂直位置」作用于纯文本字幕（sub-pos），ASS 位置由字幕自身排版决定。'
 			.. '「随窗口缩放」同时设置 sub-scale-with-window 与 sub-ass-scale-with-window；'
-			.. '「使用字幕自带样式」开启时保持 ASS 原有样式，关闭时 sub-ass-override=force，上方样式设置对 ASS 生效。', items = {
+			.. '「使用字幕自带样式」开启时保持 ASS 原有样式，关闭时 sub-ass-override=force，上方样式设置对 ASS 生效。'
+			.. '悬停或移到候选值上即预览，移开恢复，点击才保存。', items = {
 			num_item('sub-pos', '垂直位置'),
 			{title = '随窗口缩放', hint = scale_hint, items = {
 				set_item('开', 'scale-with-window', 'yes', st and sa, '文本与 ASS 均随窗口缩放'),
@@ -760,36 +764,50 @@ local function schedule_menu_refresh()
 		if menu then menu:update({type = 'menu', items = get_menu_items(), search_submenus = true}) end
 	end)
 end
-local function set_sub_prop(key, value)
-	if key == 'scale-with-window' then
-		for _, p in ipairs({'sub-scale-with-window', 'sub-ass-scale-with-window'}) do
-			mp.set_property(p, value)
-			ui_state[p] = value
-		end
-	elseif key == 'ass-override' then
-		if value == 'off' then
-			mp.set_property('sub-ass-override', 'force')
-			ui_state['sub-ass-override'] = 'force'
-		else
-			mp.set_property('sub-ass-override', SUB_CONF_ASS_OVERRIDE)
-			ui_state['sub-ass-override'] = nil
-		end
-	else
-		mp.set_property(key, value)
-		ui_state[key] = value
+-- 复合项展开成的属性；ass-override 的「开」= 回到 mpv.conf 里的设定值（不写入 state）
+local SUB_ALIAS = {['scale-with-window'] = {'sub-scale-with-window', 'sub-ass-scale-with-window'}}
+local function sub_props(key, value) return SUB_ALIAS[key] or {key} end
+local function sub_state_value(key, value) return key == 'ass-override' and value == 'on' and nil or value end
+local preview_saved, preview_track = {}, nil -- 悬停预览期间记下的原值；preview_track = 临时示例字幕的轨道号
+local function sub_preview_restore()
+	local track, saved = preview_track, preview_saved
+	preview_track, preview_saved = nil, {}
+	if track then mp.commandv('sub-remove', track) end
+	for p, v in pairs(saved) do mp.set_property_native(p, v) end
+end
+-- 画面上此刻没有可见字幕时，临时加载一行示例字幕（放在内存里，不落盘），走真实字幕渲染；恢复时移除
+local function sub_preview_sample()
+	if preview_track or (mp.get_property('sub-text') and mp.get_property_bool('sub-visibility')) then return end
+	preview_saved.sid, preview_saved['sub-visibility'] = mp.get_property_native('sid'), mp.get_property_bool('sub-visibility')
+	if mp.commandv('sub-add', 'hex://' .. hex_encode('1\n00:00:00,000 --> 99:59:59,000\n字幕预览：春眠不觉晓\n'),
+		'select', '字幕预览') then
+		preview_track = mp.get_property_number('track-list/' .. (mp.get_property_number('track-list/count') - 1) .. '/id')
+		mp.set_property('sub-visibility', 'yes')
 	end
-	save_ui_state()
-	schedule_menu_refresh()
+end
+local function set_sub_prop(key, value, preview)
+	local props = sub_props(key, value)
+	if preview then
+		for _, p in ipairs(props) do preview_saved[p] = preview_saved[p] or mp.get_property_native(p) end
+	else
+		sub_preview_restore() -- 点击确认：先撤掉悬停时套上的临时值，再正式设置
+		for _, p in ipairs(props) do ui_state[p] = sub_state_value(key, value) end
+		save_ui_state()
+		schedule_menu_refresh()
+	end
+	value = sub_state_value(key, value) or SUB_CONF_ASS_OVERRIDE
+	for _, p in ipairs(props) do mp.set_property(p, value) end
+	if preview then sub_preview_sample() end
 end
 mp.register_script_message('subtitle-menu', function(action, key, value)
-	if action == 'step' then
+	if action == 'restore' then sub_preview_restore()
+	elseif action == 'step' then
 		local spec = SUB_NUM[key]
-		local cur = tonumber(mp.get_property(key)) or 0
-		local v = cur + (tonumber(hex_decode(value)) or 0)
+		local v = (tonumber(mp.get_property(key)) or 0) + (tonumber(hex_decode(value)) or 0)
 		if spec then v = clamp(spec.min or -math.huge, v, spec.max or math.huge) end
 		set_sub_prop(key, fmt_num(v))
-	elseif action == 'set' and key then
-		set_sub_prop(key, hex_decode(value))
+	elseif key and (action == 'set' or action == 'preview') then
+		set_sub_prop(key, hex_decode(value), action == 'preview')
 	end
 end)
 
