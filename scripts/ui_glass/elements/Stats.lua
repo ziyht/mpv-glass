@@ -7,9 +7,11 @@
 --     行高 1.62f，组间额外 0.75f；内容超高时滚动，不再微缩字号；
 --   · 标题与第一行之间 0.55f；列间距 1.1f；上/左边距 0.56f；内边距左右 1.24f、上下 0.76f；
 --   · 圆角 0.58f；底板贴合内容宽度，最大 97.8% 宽、最大 100%-2×0.56f 高；
---   · 字体 PingFang SC：正文 Regular(400)，分类 Medium(500)，标题与当前刷新率 Semibold(600)；
---   · 光晕为两层柔和深色阴影（0.11f/50% 与 0.25f/32%），没有硬描边；
---   · 颜色：文字白，分类 #5fd8f2，当前刷新率 #a8f1ff，异常 #ff9f43（ASS 颜色为 BGR 顺序）；
+--   · 字体 PingFang SC：正文/标签/分类 Medium(500)，标题与当前刷新率 Semibold(600)；标签不透明度 0.98、正文 1；
+--   · 光晕为两层柔和深色阴影（0 0 0.22f 黑 50% + 0 0 0.5f 黑 32%，只做模糊字形剪影、无描边），
+--     边缘渐淡、不贴边不窄深；
+--   · 颜色：文字白，分类按 ICC 校准为 ASS b9a546（sRGB 核心≈#5fd8f2，raw≈参考图），当前刷新率 #a8f1ff，
+--     异常 #ff9f43（ASS 颜色为 BGR 顺序）；
 --   · 底板走 lib/glass 的 Glass.plate：经典风格在模糊底板上叠深色暗罩（ui_glass 经典着色器会提亮/增艳
 --     背景，这里用 0.55 的 OSD 暗罩，最终亮度约为背景的 0.62 倍，与预览 rgba(22,24,30,.42) 的观感一致）；
 --     液态风格不叠暗色填充，保留着色器折射 / 亮边 / 透明白色高光；
@@ -20,14 +22,18 @@
 local Element = require('elements/Element')
 local Glass = require('lib/glass')
 
--- ASS 的颜色是 BGR 顺序（\1c&HBBGGRR&）：
---   #5fd8f2 -> f2d85f, #a8f1ff -> fff1a8, #ff9f43 -> 439fff
+-- ASS 的颜色是 BGR 顺序（\1c&HBBGGRR&）。
+-- 目标色：分类 #5fd8f2、高亮 #a8f1ff、异常 #ff9f43。macOS 截图管线会把 ASS 的 sRGB 值映射到
+-- 屏幕 ICC（raw 像素偏亮），这里分类色按实测反推为 ASS RGB(70,165,185)=b9a546，使截图
+-- 色彩管理到 sRGB 后核心约为 (93,215,242)，与目标 #5fd8f2 每通道差 ≤3（raw 约 (142,212,239)，
+-- 与参考图 raw (128,213,239) 接近）。
 local COLOR_WHITE = 'ffffff'
-local COLOR_CAT = 'f2d85f'
+local COLOR_CAT = 'b9a546'
 local COLOR_HL = 'fff1a8'
 local COLOR_WARN = '439fff'
 
-local OPACITY_ITEM = 0.95
+local OPACITY_LABEL = 0.98
+local OPACITY_ITEM = 1
 local OPACITY_SUB = 0.82
 local OPACITY_DOT = 0.6
 
@@ -53,24 +59,23 @@ local FONT_REGULAR = 'PingFangSC-Regular'
 local FONT_MEDIUM = 'PingFangSC-Medium'
 local FONT_SEMIBOLD = 'PingFangSC-Semibold'
 
--- CSS text-shadow: 0 0 .22cqw rgba(0,0,0,.5), 0 0 .5cqw rgba(0,0,0,.32)
--- .22cqw / 1.98cqw = 0.1111f；.5cqw / 1.98cqw = 0.2525f
-local HALO_BLUR1_EM = 0.22 / 1.98
-local HALO_BLUR2_EM = 0.5 / 1.98
+-- 参考柔和投影：0 0 0.22f rgba(0,0,0,.5) + 0 0 0.5f rgba(0,0,0,.32)
+-- ASS 的 \blur 会按渲染倍率（约 1.75×）放大，这里先除以倍率，屏幕上的实际过渡宽度才是 0.22f / 0.5f。
+local HALO_BLUR1_EM = 0.22 / 1.75
+local HALO_BLUR2_EM = 0.5 / 1.75
 local HALO_ALPHA1 = 0.5
 local HALO_ALPHA2 = 0.32
--- ASS 只能通过 border+blur 画柔和外晕：用很薄的边 + 大 blur，并在上面叠不模糊的白色正文，
--- 视觉上是深色柔光阴影而不是黑描边。
-local HALO_BORDER1_EM = 0.035
-local HALO_BORDER2_EM = 0.075
+-- 不描边：两层只画模糊的黑色字形剪影（bord0 + blur），外面自然渐淡，再叠清晰正文。
+local HALO_BORDER1_EM = 0
+local HALO_BORDER2_EM = 0
 
-local STYLE_BODY = { color = COLOR_WHITE, opacity = OPACITY_ITEM, font = FONT_REGULAR, bold = false }
+local STYLE_BODY = { color = COLOR_WHITE, opacity = OPACITY_ITEM, font = FONT_MEDIUM, bold = false }
 local STYLE_CAT = { color = COLOR_CAT, opacity = 1, font = FONT_MEDIUM, bold = false }
 local STYLE_TITLE = { color = COLOR_WHITE, opacity = 1, font = FONT_SEMIBOLD, bold = false }
 local STYLE_HL = { color = COLOR_HL, opacity = 1, font = FONT_SEMIBOLD, bold = false }
-local STYLE_SUB = { color = COLOR_WHITE, opacity = OPACITY_SUB, font = FONT_REGULAR, bold = false }
-local STYLE_DOT = { color = COLOR_WHITE, opacity = OPACITY_DOT, font = FONT_REGULAR, bold = false }
-local STYLE_WARN = { color = COLOR_WARN, opacity = 1, font = FONT_REGULAR, bold = false }
+local STYLE_SUB = { color = COLOR_WHITE, opacity = OPACITY_SUB, font = FONT_MEDIUM, bold = false }
+local STYLE_DOT = { color = COLOR_WHITE, opacity = OPACITY_DOT, font = FONT_MEDIUM, bold = false }
+local STYLE_WARN = { color = COLOR_WARN, opacity = 1, font = FONT_MEDIUM, bold = false }
 
 ---@class Stats : Element
 local Stats = class(Element)
@@ -191,25 +196,25 @@ local function build_value_tokens(row, f, ass_size, space_w)
 		local hl = { color = STYLE_HL.color, opacity = 1, font = FONT_SEMIBOLD, bold = false, ass_size = ass_size }
 		add_words(tokens, now, hl, 0, space_w)
 		if rest ~= '' then
-			local body = { color = STYLE_BODY.color, opacity = 1, font = FONT_REGULAR, bold = false, ass_size = ass_size }
+			local body = { color = STYLE_BODY.color, opacity = 1, font = FONT_MEDIUM, bold = false, ass_size = ass_size }
 			add_words(tokens, rest, body, 0, space_w)
 		end
 	else
 		local style = (first.warn == true or first.warn == 1 or warn_item(first.label, first.value))
 			and STYLE_WARN or STYLE_BODY
-		local body = { color = style.color, opacity = 1, font = FONT_REGULAR, bold = false, ass_size = ass_size }
+		local body = { color = style.color, opacity = 1, font = FONT_MEDIUM, bold = false, ass_size = ass_size }
 		add_words(tokens, first.value, body, 0, space_w)
 	end
 
 	for i = 2, #items do
 		local it = items[i]
 		local warn = it.warn == true or it.warn == 1 or warn_item(it.label, it.value)
-		local dot_style = { color = STYLE_DOT.color, opacity = OPACITY_DOT, font = FONT_REGULAR, bold = false, ass_size = ass_size }
+		local dot_style = { color = STYLE_DOT.color, opacity = OPACITY_DOT, font = FONT_MEDIUM, bold = false, ass_size = ass_size }
 		add_atom(tokens, '·', dot_style, dot_pad, ass_size)
-		local sub_style = { color = STYLE_SUB.color, opacity = OPACITY_SUB, font = FONT_REGULAR, bold = false, ass_size = ass_size }
+		local sub_style = { color = STYLE_SUB.color, opacity = OPACITY_SUB, font = FONT_MEDIUM, bold = false, ass_size = ass_size }
 		add_words(tokens, it.label, sub_style, dot_pad, space_w)
 		local val_style = warn and STYLE_WARN or STYLE_BODY
-		local val = { color = val_style.color, opacity = 1, font = FONT_REGULAR, bold = false, ass_size = ass_size }
+		local val = { color = val_style.color, opacity = 1, font = FONT_MEDIUM, bold = false, ass_size = ass_size }
 		add_words(tokens, it.value, val, space_w, space_w)
 	end
 	return tokens
@@ -353,7 +358,7 @@ function Stats:ensure_layout()
 	local radius = RADIUS_EM * f
 	local scroll_step = math.max(1, round(line_h))
 
-	local space_w = measure_text(' ', { font = FONT_REGULAR }, ass_size)
+	local space_w = measure_text(' ', { font = FONT_MEDIUM }, ass_size)
 	if not space_w or space_w <= 0 then space_w = f * 0.25 end
 
 	local glass = Glass.available()
@@ -377,7 +382,7 @@ function Stats:ensure_layout()
 	local cat_w, item_w, value_w = 0, 0, 0
 	local prev_cat = nil
 	local cat_style = { color = COLOR_CAT, opacity = 1, font = FONT_MEDIUM, bold = false, ass_size = ass_size }
-	local label_style = { color = COLOR_WHITE, opacity = OPACITY_ITEM, font = FONT_REGULAR, bold = false, ass_size = ass_size }
+	local label_style = { color = COLOR_WHITE, opacity = OPACITY_LABEL, font = FONT_MEDIUM, bold = false, ass_size = ass_size }
 	for _, row in ipairs(rows) do
 		if type(row) == 'table' then
 			local items = type(row.items) == 'table' and row.items or {}
@@ -527,17 +532,17 @@ function Stats:render()
 		if text == nil or text == '' then return end
 		local escaped = ass_escape(text)
 		local base = {
-			size = L.ass_size, font = style.font or FONT_REGULAR,
+			size = L.ass_size, font = style.font or FONT_MEDIUM,
 			bold = style.bold == true, wrap = 2, clip = clip,
 		}
-		-- 第一层柔光（0.11f / 50%）
+		-- 第一层柔光（0.22f / 50%，无描边）
 		local s1 = {
 			size = base.size, font = base.font, bold = base.bold, wrap = base.wrap, clip = clip,
 			color = '000000', border = L.halo_border1, border_color = '000000',
 			blur = L.halo_blur1, opacity = { main = HALO_ALPHA1, border = HALO_ALPHA1 },
 		}
 		ass:txt(x, center_y, 4, escaped, s1)
-		-- 第二层柔光（0.25f / 32%）
+		-- 第二层柔光（0.5f / 32%，无描边）
 		local s2 = {
 			size = base.size, font = base.font, bold = base.bold, wrap = base.wrap, clip = clip,
 			color = '000000', border = L.halo_border2, border_color = '000000',
@@ -581,7 +586,7 @@ function Stats:render()
 				draw_text(L.col1_x, first_center_y, row.cat, STYLE_CAT, 1)
 			end
 			if row.first_label ~= '' then
-				draw_text(L.col2_x, first_center_y, row.first_label, STYLE_BODY, OPACITY_ITEM)
+				draw_text(L.col2_x, first_center_y, row.first_label, STYLE_BODY, OPACITY_LABEL)
 			end
 			for li, line in ipairs(row.lines) do
 				local center_y = first_center_y + (li - 1) * L.line_h
