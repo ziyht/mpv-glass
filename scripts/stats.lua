@@ -379,28 +379,18 @@ local function bitrate_text(prop, track_path)
     return format("%.0f bps", n)
 end
 
-local function crop_noop(w, h, r)
-    return (r["crop-x"] or 0) == 0 and (r["crop-y"] or 0) == 0
-        and r["crop-w"] == w and r["crop-h"] == h
-end
-
 local function get_target_params()
     local native = mp.get_property_native("video-target-params")
     local rt = native
     if not rt then rt = mp.get_property_native("video-out-params") end
     local r = {}
     for k, v in pairs(rt or {}) do r[k] = v end
-    local od = mp.get_property_native("osd-dimensions") or {}
     local fullscreen = mp.get_property_native("fullscreen")
     local s = nil
     if not fullscreen then
         s = num("current-window-scale")
     end
     r["s"] = s
-    r["crop-x"] = od["ml"] or 0
-    r["crop-y"] = od["mt"] or 0
-    r["crop-w"] = (od["w"] or 0) - (od["ml"] or 0) - (od["mr"] or 0)
-    r["crop-h"] = (od["h"] or 0) - (od["mt"] or 0) - (od["mb"] or 0)
     return r, native
 end
 
@@ -419,10 +409,6 @@ local function screen_text(r)
     if r["s"] then extra[#extra + 1] = format("(%.2fx)", r["s"]) end
     local out = base
     if #extra > 0 then out = out .. " · " .. table.concat(extra, " ") end
-    if r["crop-w"] and not crop_noop(r["w"], r["h"], r) then
-        out = out .. format(" [x: %d, y: %d, w: %d, h: %d]",
-            r["crop-x"] or 0, r["crop-y"] or 0, r["crop-w"], r["crop-h"] or 0)
-    end
     return out
 end
 
