@@ -16,6 +16,13 @@
 --   4. 行标签、组标题改为简体中文；数值、单位、专业缩写保持原样。
 --   5. 克制配色：组标题金色、普通/显示白色、视频与帧耗时蓝色、音频绿色、异常橙色。
 --   6. 本机路径只显示文件名；保留原有按键、翻页、自动刷新节奏与各页内容顺序。
+--   7. 默认页按「方案一」收紧为约 9 行：左侧固定金色组名，右侧同组项用「·」合并；
+--      组首行第一项直接显示内容，长文件名单独一行并换行不省略，合并行放不下时自动拆行。
+--      次要项（色彩矩阵 / 原色 / 输出电平 / 采样位置 / 滤波等）完整保留在详细页（Shift+i），
+--      详细页一项一行、可滚动、不省略。「MaxCLL」标签改为「最大亮度」。
+--   8. 文字渲染对齐 ui_glass 菜单：标签用 mpv osd-font（菜单同款 sans-serif → Helvetica / PingFang SC），
+--      数值改用 Menlo；字号档位与菜单同档（1080:19, 2160:20, 2820:20）；
+--      去掉 1px 硬描边，改用与菜单 with_halo 相同的柔和黑色光晕（见指标区注释）。
 --
 -- 原有说明：
 -- Please consult the readme for information about usage and configuration:
@@ -78,7 +85,7 @@ local o = {
 
     -- Text style
     font = "",
-    font_mono = "monospace",   -- monospaced digits are sufficient
+    font_mono = "Menlo",   -- 数值等宽字体（macOS 系统字体；见下方文字渲染说明）
     font_size = 20,
     font_color = "",
     border_size = 1.65,
@@ -117,7 +124,7 @@ local o = {
     -- ── 本项目新增：统计页显示设置 ──────────────────────────────────────────────
     -- 字号档位表（与 ui_glass.conf 的 *_tiers 同格式：画面物理高:字号 pt，hidpi=2 口径）。
     -- 1080 = 1080p 片 1:1 窗；2160 = 4K 片 1:1 窗；2820 = 5K 屏全屏。
-    font_size_tiers = "1080:10, 2160:18, 2820:20",
+    font_size_tiers = "1080:19, 2160:20, 2820:20",
     panel_color = "0B0E14",     -- 底板颜色 RRGGBB
     panel_opacity = 0.85,       -- 底板不透明度（0..1）
     panel_border_opacity = 0.16,-- 底板上细描边的不透明度（0 = 不画）
@@ -438,6 +445,37 @@ local function sorted_keys(t, comp_fn)
     return keys
 end
 
+-- ── 文字渲染参数（与 ui_glass 菜单同源） ────────────────────────────────────
+-- 两个脚本运行环境不同，不能直接 require ui_glass；以下参数照搬自：
+--   · 标签字体：scripts/ui_glass/main.lua 的 `config.font = mp.get_property('options/osd-font')`
+--     （本机 mpv.conf osd-font="sans-serif"，CoreText 下为 Helvetica / PingFang SC）。
+--   · 数值等宽字体：Menlo（macOS 系统字体）；旧的 "monospace" 在 CoreText 下实际被解析成
+--     Courier / Courier-Bold（细、旧式），小字号下观感发虚、与菜单字体不搭，已弃用。
+--   · 柔和黑光晕：scripts/ui_glass/elements/Menu.lua 的 with_halo：
+--       border = 1.6 * glass_scale，blur = 2.0 * glass_scale，border_color = 黑色，
+--       border 不透明度 = 文字不透明度 * 0.6（lib/utils.lua opacity_to_alpha：alpha 0x66）；
+--       glass_scale = topbar_scale = hidpi * tiered(top_bar_size_tiers) / 40
+--       （ui_glass/main.lua tiered_scale；script-opts/ui_glass.conf: 1080:40, 2160:60, 2820:60；
+--        只随标题栏档位/DPI变化，不随字号放大）。
+--   · 字号档位：与 ui_glass.conf menu_font_size_tiers 完全同档：1080:19, 2160:20, 2820:20
+--       （hidpi=2 下物理 38 / 40 / 40px，与菜单同档位同字号）。
+local GLASS_TOPBAR_TIERS = "1080:40, 2160:60, 2820:60"
+local GLASS_TOPBAR_BASE = 40
+local HALO_BORDER_FACTOR = 1.6
+local HALO_BLUR_FACTOR = 2.0
+local HALO_BORDER_OPACITY = 0.6
+
+local function label_font_name()
+    local f = mp.get_property("options/osd-font")
+    if not f or f == "" then f = (o.font and o.font ~= "") and o.font or "sans-serif" end
+    return f
+end
+
+local function value_font_name()
+    if o.font_mono and o.font_mono ~= "" then return o.font_mono end
+    return "Menlo"
+end
+
 -- ── 指标（随窗口高度分档） ──────────────────────────────────────────────────
 local function get_metrics(scale)
     local W, H = mp.get_osd_size()
@@ -467,7 +505,12 @@ local function get_metrics(scale)
     local col_gap = math.floor(font_px * 0.8 + 0.5)
     local header_gap = math.floor(line_h * 0.65 + 0.5)
     local border_px = max(1, math.floor(font_px * 0.05 + 0.5))
-    local text_border = max(1, math.floor(font_px * 0.04 + 0.5))
+    -- 光晕按 ui_glass 菜单的 glass_scale 计算（与字号分档无关，照搬 with_halo 公式）
+    local topbar_val = tiered.size(H, GLASS_TOPBAR_TIERS) or GLASS_TOPBAR_BASE
+    local glass_scale = hidpi * topbar_val / GLASS_TOPBAR_BASE
+    local halo_border = HALO_BORDER_FACTOR * glass_scale
+    local halo_blur = HALO_BLUR_FACTOR * glass_scale
+    local halo_alpha = alpha_hex(HALO_BORDER_OPACITY)
     local radius = max(4, math.floor(font_px * 0.55 + 0.5))
     return {
         W = W, H = H, hidpi = hidpi,
@@ -475,16 +518,23 @@ local function get_metrics(scale)
         header_font_px = header_font_px, header_line_h = header_line_h,
         pad_x = pad_x, pad_y = pad_y, margin = margin,
         col_gap = col_gap, header_gap = header_gap,
-        border_px = border_px, text_border = text_border, radius = radius,
+        border_px = border_px, text_border = halo_border,
+        halo_border = halo_border, halo_blur = halo_blur, halo_alpha = halo_alpha,
+        radius = radius,
     }
 end
 
-local function text_event(x, y, text, font_px, bold, rgb, m)
-    local font = (o.font_mono and o.font_mono ~= "") and o.font_mono or "monospace"
+-- opts: { font = 字体名, center = true 用 \an4 垂直居中, nobold = true 不用粗体 }
+local function text_event(x, y, text, font_px, bold, rgb, m, opts)
+    opts = opts or {}
+    local font = opts.font or value_font_name()
+    local align = opts.center and "\\an4" or "\\an7"
+    local weight = (bold and not opts.nobold) and 1 or 0
     return format(
-        "{\\rDefault\\an7\\pos(%.1f,%.1f)\\fn%s\\fs%d\\q2\\b%d\\shad0\\bord%d" ..
-        "\\3c&H000000&\\3a&H70&\\1c&H%s&\\1a&H00&}%s",
-        x, y, font, font_px, bold and 1 or 0, m.text_border, bgr(rgb), ass_escape(text))
+        "{\\rDefault%s\\pos(%.1f,%.1f)\\blur%.2f\\fn%s\\fs%d\\q2\\b%d\\shad0\\bord%.2f" ..
+        "\\3c&H000000&\\3a&H%s&\\1c&H%s&\\1a&H00&}%s",
+        align, x, y, m.halo_blur, font, font_px, weight, m.halo_border, m.halo_alpha,
+        bgr(rgb), ass_escape(text))
 end
 
 -- 迷你折线图几何：从旧到新画填充面积图，宽度不超过可用列宽
@@ -651,16 +701,19 @@ local function build_layout(rows, m)
         if item.kind == "group" then
             y = y + item.space
             events[#events + 1] = text_event(text_x, y, table.concat(item.hlines, "\\N"),
-                m.header_font_px, true, palette(row.color or "header"), m)
+                m.header_font_px, false, palette(row.color or "header"), m,
+                {font = label_font_name(), nobold = true})
             y = y + #item.hlines * m.header_line_h
         else
             if item.llines and #item.llines > 0 then
                 events[#events + 1] = text_event(text_x, y, table.concat(item.llines, "\\N"),
-                    m.font_px, true, palette(row.label_color or "normal"), m)
+                    m.font_px, false, palette(row.label_color or "normal"), m,
+                    {font = label_font_name(), nobold = true})
             end
             if item.vlines and #item.vlines > 0 then
                 events[#events + 1] = text_event(value_x, y, table.concat(item.vlines, "\\N"),
-                    m.font_px, false, palette(row.value_color or row.color), m)
+                    m.font_px, false, palette(row.value_color or row.color), m,
+                    {font = value_font_name(), nobold = true})
             end
             if item.plot then
                 local rgb = palette(row.color)
@@ -724,6 +777,226 @@ local function render_layout(rows, header_count, fit_mode)
     return last_layout, last_m
 end
 
+-- ── 方案一：默认摘要页布局 ──────────────────────────────────────────────────
+-- groups: { {name, name_color, value_color, lines = { {text=...} | {items={ {label?, value, value_color?} }} }}}
+-- 左侧固定列显示金色组名；组首行首项等按示例省略自明标签；项间统一用「 · 」；
+-- 合并行放不下时按项拆到下一行；单项过长（文件名等）按内容宽度换行，不省略。
+local function render_summary(groups, fit_mode)
+    local function build(m)
+        local W, H = m.W, m.H
+        local content_cap = max(m.font_px * 6, W - 2 * m.margin)
+        local inner_cap = max(m.font_px * 4, content_cap - 2 * m.pad_x)
+        local label_font = label_font_name()
+        local value_font = value_font_name()
+
+        local vis = {}
+        for _, g in ipairs(groups or {}) do
+            local lines = {}
+            for _, line in ipairs(g.lines or {}) do
+                if line.text and line.text ~= "" then
+                    lines[#lines + 1] = line
+                elseif line.items then
+                    local items = {}
+                    for _, it in ipairs(line.items) do
+                        if it and it.value ~= nil and tostring(it.value) ~= "" then
+                            items[#items + 1] = it
+                        end
+                    end
+                    if #items > 0 then lines[#lines + 1] = {items = items} end
+                end
+            end
+            if #lines > 0 then
+                vis[#vis + 1] = {
+                    name = g.name,
+                    name_color = g.name_color or "header",
+                    value_color = g.value_color or "normal",
+                    lines = lines,
+                }
+            end
+        end
+
+        local group_col_w = 0
+        for _, g in ipairs(vis) do
+            group_col_w = max(group_col_w, measure_px(g.name or "", m.font_px))
+        end
+        local col_gap = group_col_w > 0 and m.col_gap or 0
+        local content_w = max(m.font_px * 3, inner_cap - group_col_w - col_gap)
+        local sep_text = " · "
+        local sep_w = measure_px(sep_text, m.font_px)
+        local label_gap = max(1, math.floor(m.font_px * 0.35 + 0.5))
+
+        local phys = {}
+        local function push_line(segments, g, first)
+            if #segments == 0 then return end
+            local line_w = 0
+            for _, s in ipairs(segments) do
+                local w = measure_px(s.text, m.font_px)
+                s.w = w
+                if s.x_rel + w > line_w then line_w = s.x_rel + w end
+            end
+            phys[#phys + 1] = {
+                segments = segments,
+                group_name = first and g.name or nil,
+                group_name_color = g.name_color,
+                group_first = first and true or false,
+                line_w = line_w,
+            }
+        end
+
+        for _, g in ipairs(vis) do
+            local first_of_group = true
+            for _, line in ipairs(g.lines) do
+                if line.text then
+                    local chunks = wrap_text(line.text, content_w, m.font_px)
+                    for _, chunk in ipairs(chunks) do
+                        if chunk ~= "" then
+                            push_line({{x_rel = 0, text = chunk, font = value_font,
+                                        color = line.color or g.value_color}}, g, first_of_group)
+                            first_of_group = false
+                        end
+                    end
+                else
+                    local cur = {segments = {}, x = 0}
+                    local function flush_cur()
+                        if #cur.segments > 0 then
+                            push_line(cur.segments, g, first_of_group)
+                            first_of_group = false
+                        end
+                        cur = {segments = {}, x = 0}
+                    end
+                    for _, it in ipairs(line.items) do
+                        local label = it.label
+                        local has_label = label ~= nil and label ~= ""
+                        local value = tostring(it.value)
+                        local value_color = it.value_color or it.color or g.value_color
+                        local label_w = has_label and measure_px(label, m.font_px) or 0
+                        local gap = has_label and label_gap or 0
+                        local value_w = measure_px(value, m.font_px)
+                        local item_w = label_w + gap + value_w
+                        if #cur.segments > 0 and cur.x + sep_w + item_w > content_w + 0.01 then
+                            flush_cur()
+                        end
+                        if item_w <= content_w + 0.01 then
+                            if #cur.segments > 0 then
+                                cur.segments[#cur.segments + 1] = {
+                                    x_rel = cur.x, text = sep_text, font = value_font, color = "normal"}
+                                cur.x = cur.x + sep_w
+                            end
+                            if has_label then
+                                cur.segments[#cur.segments + 1] = {
+                                    x_rel = cur.x, text = label, font = label_font, color = "normal"}
+                                cur.x = cur.x + label_w + gap
+                            end
+                            cur.segments[#cur.segments + 1] = {
+                                x_rel = cur.x, text = value, font = value_font, color = value_color}
+                            cur.x = cur.x + value_w
+                        else
+                            -- 单项本身过宽：换行显示全部内容，后续项另起一行
+                            if #cur.segments > 0 then flush_cur() end
+                            if has_label then
+                                local avail = max(m.font_px * 2, content_w - label_w - gap)
+                                local chunks = wrap_text(value, avail, m.font_px)
+                                for ci, chunk in ipairs(chunks) do
+                                    local segs, x = {}, 0
+                                    if ci == 1 then
+                                        segs[#segs + 1] = {
+                                            x_rel = 0, text = label, font = label_font, color = "normal"}
+                                        x = label_w + gap
+                                    end
+                                    segs[#segs + 1] = {
+                                        x_rel = x, text = chunk, font = value_font, color = value_color}
+                                    cur.segments = segs
+                                    cur.x = x + measure_px(chunk, m.font_px)
+                                    flush_cur()
+                                end
+                            else
+                                local chunks = wrap_text(value, content_w, m.font_px)
+                                for _, chunk in ipairs(chunks) do
+                                    cur.segments = {
+                                        {x_rel = 0, text = chunk, font = value_font, color = value_color}}
+                                    cur.x = measure_px(chunk, m.font_px)
+                                    flush_cur()
+                                end
+                            end
+                        end
+                    end
+                    flush_cur()
+                end
+            end
+        end
+
+        if #phys == 0 then return nil, m end
+
+        local group_gap = max(4, math.floor(m.font_px * 0.55 + 0.5))
+        local total_h, max_extent = 0, 0
+        for i, p in ipairs(phys) do
+            p.space = (i > 1 and p.group_first) and group_gap or 0
+            total_h = total_h + p.space + m.line_h
+            local extent = p.line_w
+            if p.group_first then
+                extent = max(group_col_w + col_gap + p.line_w, group_col_w)
+            end
+            if extent > max_extent then max_extent = extent end
+        end
+        local panel_w = min(content_cap, math.floor(max_extent + 0.5) + 2 * m.pad_x)
+        local panel_h = math.floor(total_h + 0.5) + 2 * m.pad_y
+        local x0, y0 = m.margin, m.margin
+
+        local events = {}
+        events[#events + 1] = format(
+            "{\\rDefault\\an7\\pos(0,0)\\p1\\bord%d\\shad0\\1c&H%s&\\1a&H%s&\\3c&HFFFFFF&\\3a&H%s&}%s{\\p0}",
+            m.border_px, bgr(o.panel_color), alpha_hex(o.panel_opacity),
+            alpha_hex(o.panel_border_opacity),
+            rounded_rect_path(x0, y0, panel_w, panel_h, m.radius))
+
+        local text_x = x0 + m.pad_x
+        local content_x = text_x + group_col_w + col_gap
+        local y = y0 + m.pad_y
+        for _, p in ipairs(phys) do
+            y = y + p.space
+            local cy = y + m.line_h / 2
+            if p.group_first and p.group_name and p.group_name ~= "" then
+                events[#events + 1] = text_event(text_x, cy, p.group_name, m.font_px, false,
+                    palette(p.group_name_color or "header"), m,
+                    {font = label_font, center = true, nobold = true})
+            end
+            for _, s in ipairs(p.segments) do
+                events[#events + 1] = text_event(content_x + s.x_rel, cy, s.text, m.font_px, false,
+                    palette(s.color), m, {font = s.font, center = true, nobold = true})
+            end
+            y = y + m.line_h
+        end
+
+        return {
+            W = W, H = H,
+            ass = table.concat(events, "\n"),
+            panel = {x = x0, y = y0, w = panel_w, h = panel_h},
+            height = panel_h + 2 * m.margin,
+            font_px = m.font_px,
+        }, m
+    end
+
+    local scale = 1
+    local last_layout, last_m
+    for _ = 1, 16 do
+        local m = get_metrics(scale)
+        local layout
+        layout, m = build(m)
+        last_layout, last_m = layout, m
+        if not layout then return nil, m end
+        local avail = m.H - 2 * m.margin
+        if layout.height <= avail then return layout, m end
+        if m.font_px <= 9 then return layout, m end
+        local ratio = max(0.75, min(0.97, avail / layout.height))
+        local next_scale = scale * ratio
+        if math.floor(get_metrics(next_scale).font_px + 0.5) >= m.font_px then
+            next_scale = scale * 0.94
+        end
+        scale = next_scale
+    end
+    return last_layout, last_m
+end
+
 -- ── 属性 / 数据行构建 ────────────────────────────────────────────────────────
 
 local function add_prop_row(R, label, prop, color, opts)
@@ -738,18 +1011,90 @@ local function add_prop_row(R, label, prop, color, opts)
     return add_row(R, label, v, opts.color or color, opts)
 end
 
-local function add_fps_rows(R, label, prop, eprop, color)
+local function fps_text(prop, eprop, unit)
     local fps = mp.get_property_osd(prop) or ""
     local efps = ""
     if eprop and eprop ~= "" then efps = mp.get_property_osd(eprop) or "" end
-    local unit = prop == "display-fps" and " Hz" or " fps"
     if fps ~= "" and efps ~= "" and fps ~= efps then
-        add_row(R, label, fps .. " / " .. efps .. unit, color)
+        return fps .. " / " .. efps .. unit
     elseif fps ~= "" then
-        add_row(R, label, fps .. unit, color)
+        return fps .. unit
     elseif efps ~= "" then
-        add_row(R, label, efps .. unit, color)
+        return efps .. unit
     end
+    return nil
+end
+
+local function add_fps_rows(R, label, prop, eprop, color)
+    local unit = prop == "display-fps" and " Hz" or " fps"
+    local s = fps_text(prop, eprop, unit)
+    if s then add_row(R, label, s, color) end
+end
+
+local function codec_text(track)
+    if not track or not track["codec-desc"] then return nil end
+    local codec = tostring(track["codec-desc"])
+    local extra = {}
+    if track["codec-profile"] then extra[#extra + 1] = track["codec-profile"] end
+    if track["codec"] ~= track["decoder"] and track["decoder"] then
+        extra[#extra + 1] = track["decoder"]
+    end
+    if #extra > 0 then codec = codec .. " [" .. table.concat(extra, "] [") .. "]" end
+    return codec
+end
+
+local function merge_audio(r, ro, prop)
+    local a = r[prop] or ro[prop]
+    local b = ro[prop] or r[prop]
+    if a == nil then return b end
+    if a == b then return a end
+    return tostring(a) .. " → " .. tostring(b)
+end
+
+local function compact_res_text(r, w_prop, h_prop)
+    if not r then return nil end
+    w_prop = w_prop or "w"
+    h_prop = h_prop or "h"
+    local w = r[w_prop]
+    if w == nil then return nil end
+    return tostring(w) .. " x " .. tostring(r[h_prop])
+end
+
+-- 输出色彩简写（示例：bt.2020 / pq）
+local function output_color_text(r)
+    if not r then return nil end
+    local parts = {}
+    if r["primaries"] and r["primaries"] ~= "" then parts[#parts + 1] = tostring(r["primaries"]) end
+    if r["gamma"] and r["gamma"] ~= "" then parts[#parts + 1] = tostring(r["gamma"]) end
+    if #parts == 0 and r["colormatrix"] and r["colormatrix"] ~= "" then
+        parts[#parts + 1] = tostring(r["colormatrix"])
+    end
+    return #parts > 0 and table.concat(parts, " / ") or nil
+end
+
+-- 视频源色彩简写（示例：bt.709）
+local function video_color_text(r)
+    if not r then return nil end
+    local v = r["primaries"] or r["colormatrix"] or r["gamma"]
+    if v and v ~= "" then return tostring(v) end
+    return nil
+end
+
+local function prim_text(rr)
+    if not rr then return nil end
+    if rr["prim-red-x"] or rr["prim-red-y"] or rr["prim-green-x"] or rr["prim-green-y"] or
+       rr["prim-blue-x"] or rr["prim-blue-y"] or rr["prim-white-x"] or rr["prim-white-y"] then
+        local prim = format("[%.3f %.3f, %.3f %.3f, %.3f %.3f, %.3f %.3f]",
+            rr["prim-red-x"] or 0, rr["prim-red-y"] or 0,
+            rr["prim-green-x"] or 0, rr["prim-green-y"] or 0,
+            rr["prim-blue-x"] or 0, rr["prim-blue-y"] or 0,
+            rr["prim-white-x"] or 0, rr["prim-white-y"] or 0)
+        if rr["primaries"] then prim = prim .. " in " .. rr["primaries"] end
+        return prim
+    elseif rr["primaries"] then
+        return tostring(rr["primaries"])
+    end
+    return nil
 end
 
 local function crop_noop(w, h, r)
@@ -788,7 +1133,7 @@ local function resolution_text(r, w_prop, h_prop, video_res)
     return table.concat(parts, "  ")
 end
 
-local function add_img_params_rows(R, r, ro, color)
+local function add_img_params_rows(R, r, ro, color, split)
     if not r then return end
     local res = resolution_text(r, "w", "h", true)
     if res then add_row(R, "分辨率", res, color) end
@@ -803,6 +1148,21 @@ local function add_img_params_rows(R, r, ro, color)
     end
 
     local rr = ro or r
+    if split then
+        -- 详细页：一项一行，色彩矩阵 / 原色 / 采样位置 / 输出电平均单独成行
+        local fmt = rr["hw-pixelformat"] or rr["pixelformat"]
+        if fmt and fmt ~= "" then add_row(R, "像素格式", tostring(fmt), color) end
+        if rr["colorlevels"] then add_row(R, "输出电平", tostring(rr["colorlevels"]), color) end
+        if rr["chroma-location"] and rr["chroma-location"] ~= "unknown" then
+            add_row(R, "采样位置", tostring(rr["chroma-location"]), color)
+        end
+        if rr["colormatrix"] then add_row(R, "色彩矩阵", tostring(rr["colormatrix"]), color) end
+        local prim = prim_text(rr)
+        if prim then add_row(R, "原色", prim, color) end
+        if rr["gamma"] then add_row(R, "传输", tostring(rr["gamma"]), color) end
+        return
+    end
+
     local fmt = rr["hw-pixelformat"] or rr["pixelformat"]
     local fmt_parts = {}
     if fmt and fmt ~= "" then fmt_parts[#fmt_parts + 1] = tostring(fmt) end
@@ -814,18 +1174,7 @@ local function add_img_params_rows(R, r, ro, color)
 
     local color_parts = {}
     if rr["colormatrix"] then color_parts[#color_parts + 1] = "矩阵 " .. rr["colormatrix"] end
-    local prim = nil
-    if rr["prim-red-x"] or rr["prim-red-y"] or rr["prim-green-x"] or rr["prim-green-y"] or
-       rr["prim-blue-x"] or rr["prim-blue-y"] or rr["prim-white-x"] or rr["prim-white-y"] then
-        prim = format("[%.3f %.3f, %.3f %.3f, %.3f %.3f, %.3f %.3f]",
-            rr["prim-red-x"] or 0, rr["prim-red-y"] or 0,
-            rr["prim-green-x"] or 0, rr["prim-green-y"] or 0,
-            rr["prim-blue-x"] or 0, rr["prim-blue-y"] or 0,
-            rr["prim-white-x"] or 0, rr["prim-white-y"] or 0)
-        if rr["primaries"] then prim = prim .. " in " .. rr["primaries"] end
-    elseif rr["primaries"] then
-        prim = tostring(rr["primaries"])
-    end
+    local prim = prim_text(rr)
     if prim then color_parts[#color_parts + 1] = "原色 " .. prim end
     if rr["gamma"] then color_parts[#color_parts + 1] = "传输 " .. rr["gamma"] end
     if #color_parts > 0 then add_row(R, "色彩", table.concat(color_parts, "  "), color) end
@@ -861,7 +1210,7 @@ local function add_hdr_rows(R, hdr, video_out, color)
                 format("%.2g / %.0f", minl or 0, hdr["max-luma"] or 0) .. " cd/m²", color)
         end
         if has_cll then
-            add_row(R, "MaxCLL", format("%.0f", hdr["max-cll"]) .. " cd/m²", color)
+            add_row(R, "最大亮度", format("%.0f", hdr["max-cll"]) .. " cd/m²", color)
         end
         if has_fall then
             add_row(R, "MaxFALL", tostring(hdr["max-fall"]) .. " cd/m²", color)
@@ -958,7 +1307,7 @@ local function add_file_rows(R, color, print_cache, print_tags)
     local demuxer_secs = mp.get_property_number("demuxer-cache-duration", 0) or 0
     if demuxer_cache + demuxer_secs > 0 then
         add_row(R, "缓存总量", utils.format_bytes_humanized(demuxer_cache) ..
-            format(" (%.1f sec)", demuxer_secs), color)
+            format(" (%.1f s)", demuxer_secs), color)
     end
 end
 
@@ -1003,7 +1352,7 @@ end
 
 local FRAME_NAMES = { fresh = "新帧", redraw = "重绘" }
 
-local function add_perfdata_rows(R, dedicated)
+local function add_perfdata_rows(R, dedicated, split)
     local vo_p = mp.get_property_native("vo-passes")
     if not vo_p then return end
     local last_s, avg_s, peak_s = {}, {}, {}
@@ -1022,6 +1371,15 @@ local function add_perfdata_rows(R, dedicated)
     end
 
     if not dedicated then
+        if split then
+            for _, frame in ipairs(sorted_keys(vo_p)) do
+                local name = FRAME_NAMES[frame] or (frame:gsub("^%l", string.upper))
+                add_row(R, "帧耗时（" .. name .. "）",
+                    format("%s / %s / %s μs（最后/平均/峰值）",
+                        pp(last_s[frame]), pp(avg_s[frame]), pp(peak_s[frame])), "video")
+            end
+            return
+        end
         add_row(R, "帧耗时", "(最后/平均/峰值 μs)", "video")
         for _, frame in ipairs(sorted_keys(vo_p)) do
             local name = FRAME_NAMES[frame] or (frame:gsub("^%l", string.upper))
@@ -1051,38 +1409,7 @@ local function add_perfdata_rows(R, dedicated)
     end
 end
 
-local function add_video_out_rows(R)
-    local vo = mp.get_property_native("current-vo")
-    if not vo then return end
-    add_group(R, "显示", "header")
-    local names = get_property_cached("display-names")
-    local v = tostring(vo)
-    if names and names ~= "" then v = v .. " @ " .. names end
-    add_row(R, "输出", v, "normal")
-
-    local ctx = mp.get_property_native("current-gpu-context")
-    if ctx and ctx ~= "" then add_row(R, "上下文", tostring(ctx), "normal") end
-    add_prop_row(R, "音画同步", "avsync", "normal")
-    add_fps_rows(R, "刷新率", "display-fps", "estimated-display-fps", "normal")
-
-    local dec = mp.get_property_osd("decoder-frame-drop-count")
-    local out = mp.get_property_osd("frame-drop-count")
-    if (dec and dec ~= "") or (out and out ~= "") then
-        local parts = {}
-        if dec and dec ~= "" then parts[#parts + 1] = dec .. " (解码)" end
-        if out and out ~= "" then parts[#parts + 1] = out .. " (输出)" end
-        local warn = (tonumber(dec) or 0) > 0 or (tonumber(out) or 0) > 0
-        add_row(R, "丢帧", table.concat(parts, "  "), "normal",
-            {value_color = warn and "warn" or nil})
-    end
-
-    add_display_sync_rows(R)
-    add_perfdata_rows(R, false)
-
-    if mp.get_property_native("deinterlace-active") then
-        add_prop_row(R, "去隔行", "deinterlace", "normal")
-    end
-
+local function get_video_target_params()
     local scale = nil
     if not mp.get_property_native("fullscreen") then
         scale = get_property_cached("current-window-scale")
@@ -1099,35 +1426,77 @@ local function add_video_out_rows(R)
     if not rt then
         r["w"] = r["crop-w"]
         r["h"] = r["crop-h"]
+    end
+    return r, rt, od
+end
+
+local function add_video_out_rows(R, detail)
+    local vo = mp.get_property_native("current-vo")
+    if not vo then return end
+    add_group(R, "显示", "header")
+    local names = get_property_cached("display-names")
+    local v = tostring(vo)
+    if names and names ~= "" then v = v .. " @ " .. names end
+    add_row(R, "输出", v, "normal")
+
+    local ctx = mp.get_property_native("current-gpu-context")
+    if ctx and ctx ~= "" then add_row(R, "上下文", tostring(ctx), "normal") end
+    add_prop_row(R, "音画同步", "avsync", "normal")
+    add_fps_rows(R, "刷新率", "display-fps", "estimated-display-fps", "normal")
+
+    local dec = mp.get_property_osd("decoder-frame-drop-count")
+    local out = mp.get_property_osd("frame-drop-count")
+    if detail then
+        if dec and dec ~= "" then
+            add_row(R, "解码丢帧", dec, "normal",
+                {value_color = ((tonumber(dec) or 0) > 0) and "warn" or nil})
+        end
+        if out and out ~= "" then
+            add_row(R, "输出丢帧", out, "normal",
+                {value_color = ((tonumber(out) or 0) > 0) and "warn" or nil})
+        end
+    elseif (dec and dec ~= "") or (out and out ~= "") then
+        local parts = {}
+        if dec and dec ~= "" then parts[#parts + 1] = dec .. " (解码)" end
+        if out and out ~= "" then parts[#parts + 1] = out .. " (输出)" end
+        local warn = (tonumber(dec) or 0) > 0 or (tonumber(out) or 0) > 0
+        add_row(R, "丢帧", table.concat(parts, "  "), "normal",
+            {value_color = warn and "warn" or nil})
+    end
+
+    add_display_sync_rows(R)
+    add_perfdata_rows(R, false, detail)
+
+    if mp.get_property_native("deinterlace-active") then
+        add_prop_row(R, "去隔行", "deinterlace", "normal")
+    end
+
+    local r, rt = get_video_target_params()
+    if not rt then
         local res = resolution_text(r, "w", "h", true)
         if res then add_row(R, "分辨率", res, "normal") end
         return
     end
-    add_img_params_rows(R, r, nil, "normal")
+    add_img_params_rows(R, r, nil, "normal", detail)
     add_hdr_rows(R, r, true, "normal")
 end
 
-local function add_video_rows(R)
+local function add_video_rows(R, detail)
     local r = mp.get_property_native("video-params")
     local ro = mp.get_property_native("video-out-params")
     if not r then r = ro end
     if not r then return end
     add_group(R, "视频", "header")
     local track = mp.get_property_native("current-tracks/video")
-    local parts = {}
-    if track and track["codec-desc"] then
-        local codec = tostring(track["codec-desc"])
-        local extra = {}
-        if track["codec-profile"] then extra[#extra + 1] = track["codec-profile"] end
-        if track["codec"] ~= track["decoder"] and track["decoder"] then
-            extra[#extra + 1] = track["decoder"]
-        end
-        if #extra > 0 then codec = codec .. " [" .. table.concat(extra, "] [") .. "]" end
-        parts[#parts + 1] = codec
-        local hw = get_property_cached("hwdec-current")
-        if hw and hw ~= "" and hw ~= "no" then
-            parts[#parts + 1] = "硬解 " .. hw
-        end
+    local codec = codec_text(track)
+    local hw = get_property_cached("hwdec-current")
+    if hw and hw ~= "" and hw == "no" then hw = nil end
+    if detail then
+        if codec then add_row(R, "编码", codec, "video") end
+        if hw then add_row(R, "硬解", hw, "video") end
+    elseif track and track["codec-desc"] then
+        local parts = {codec}
+        if hw then parts[#parts + 1] = "硬解 " .. hw end
         add_row(R, "编码", table.concat(parts, "  "), "video")
     end
 
@@ -1159,13 +1528,13 @@ local function add_video_rows(R)
     if mp.get_property_native("current-tracks/video/image") == false then
         add_fps_rows(R, "帧率", "container-fps", "estimated-vf-fps", "video")
     end
-    add_img_params_rows(R, r, ro, "video")
+    add_img_params_rows(R, r, ro, "video", detail)
     add_hdr_rows(R, ro, false, "video")
     add_prop_row(R, "码率", "video-bitrate", "video")
     add_filters_rows(R, "vf", "滤镜", "video")
 end
 
-local function add_audio_rows(R)
+local function add_audio_rows(R, detail)
     local r = mp.get_property_native("audio-params")
     local ro = mp.get_property_native("audio-out-params") or r
     r = r or ro
@@ -1173,40 +1542,33 @@ local function add_audio_rows(R)
     add_group(R, "音频", "header")
 
     local track = mp.get_property_native("current-tracks/audio")
-    if track and track["codec-desc"] then
-        local codec = tostring(track["codec-desc"])
-        local extra = {}
-        if track["codec-profile"] then extra[#extra + 1] = track["codec-profile"] end
-        if track["codec"] ~= track["decoder"] and track["decoder"] then
-            extra[#extra + 1] = track["decoder"]
-        end
-        if #extra > 0 then codec = codec .. " [" .. table.concat(extra, "] [") .. "]" end
-        add_row(R, "编码", codec, "audio")
-    end
+    local codec = codec_text(track)
+    if codec then add_row(R, "编码", codec, "audio") end
     add_prop_row(R, "音频输出", "current-ao", "audio")
 
     local dev = mp.get_property_osd("audio-device")
     local vol = mp.get_property_osd("ao-volume")
     local muted = mp.get_property_native("ao-mute") and " (静音)" or ""
-    local dev_parts = {}
-    if dev and dev ~= "" then dev_parts[#dev_parts + 1] = dev end
-    if vol and vol ~= "" then dev_parts[#dev_parts + 1] = "音量 " .. vol .. "%" .. muted end
-    if #dev_parts > 0 then add_row(R, "设备", table.concat(dev_parts, "  "), "audio") end
+    if detail then
+        if dev and dev ~= "" then add_row(R, "设备", dev, "audio") end
+        if vol and vol ~= "" then add_row(R, "音量", vol .. "%" .. muted, "audio") end
+    else
+        local dev_parts = {}
+        if dev and dev ~= "" then dev_parts[#dev_parts + 1] = dev end
+        if vol and vol ~= "" then dev_parts[#dev_parts + 1] = "音量 " .. vol .. "%" .. muted end
+        if #dev_parts > 0 then add_row(R, "设备", table.concat(dev_parts, "  "), "audio") end
+    end
 
     if math.abs(mp.get_property_native("audio-delay") or 0) > 1e-6 then
         add_prop_row(R, "音画延迟", "audio-delay", "audio")
     end
 
-    local function merge(rr, rro, prop)
-        local a = rr[prop] or rro[prop]
-        local b = rro[prop] or rr[prop]
-        if a == nil then return b end
-        if a == b then return a end
-        return tostring(a) .. " → " .. tostring(b)
-    end
-    local channels = merge(r, ro, "channel-count")
-    local fmt = merge(r, ro, "format")
-    if channels ~= nil or fmt ~= nil then
+    local channels = merge_audio(r, ro, "channel-count")
+    local fmt = merge_audio(r, ro, "format")
+    if detail then
+        if channels ~= nil then add_row(R, "声道", tostring(channels), "audio") end
+        if fmt ~= nil then add_row(R, "格式", tostring(fmt), "audio") end
+    elseif channels ~= nil or fmt ~= nil then
         local parts = {}
         if channels ~= nil then parts[#parts + 1] = tostring(channels) end
         if fmt ~= nil then
@@ -1215,7 +1577,7 @@ local function add_audio_rows(R)
         end
         add_row(R, channels ~= nil and "声道" or "格式", table.concat(parts, "  "), "audio")
     end
-    local sr = merge(r, ro, "samplerate")
+    local sr = merge_audio(r, ro, "samplerate")
     if sr ~= nil then add_row(R, "采样率", tostring(sr) .. " Hz", "audio") end
     add_prop_row(R, "码率", "audio-bitrate", "audio")
     add_filters_rows(R, "af", "滤镜", "audio")
@@ -1266,14 +1628,206 @@ local function finalize_page(header, content, apply_scroll)
     return {header = header or {}, rows = visible}
 end
 
+local DETAIL_PAGE = "__detail"
+
+local function add_summary_items(g, items)
+    local out = {}
+    for _, it in ipairs(items or {}) do
+        if it and it.value ~= nil and tostring(it.value) ~= "" then
+            out[#out + 1] = it
+        end
+    end
+    if #out > 0 then
+        g.lines[#g.lines + 1] = {items = out}
+        return true
+    end
+    return false
+end
+
+local function perf_summary_text()
+    local vo_p = mp.get_property_native("vo-passes")
+    if not vo_p then return nil end
+    local parts = {}
+    for _, frame in ipairs(sorted_keys(vo_p)) do
+        local last, avg, peak = 0, 0, 0
+        for _, pass in ipairs(vo_p[frame]) do
+            last = last + (pass["last"] or 0)
+            avg = avg + (pass["avg"] or 0)
+            peak = peak + (pass["peak"] or 0)
+        end
+        local name = FRAME_NAMES[frame] or (frame:gsub("^%l", string.upper))
+        parts[#parts + 1] = format("%s %d / %d / %d μs", name, last / 1000, avg / 1000, peak / 1000)
+    end
+    return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
+-- 方案一：默认页摘要（约 9 行；空组/空项直接省略；完整信息在详细页）
+local function build_summary_groups()
+    local groups = {}
+
+    -- 文件：长文件名单独一行（右侧内容列，窄窗换行不省略）；其后 大小 · 缓存 · 容器格式
+    local fg = {name = "文件", name_color = "header", value_color = "normal", lines = {}}
+    local fn = mp.get_property_osd("filename")
+    if fn and fn ~= "" then
+        fg.lines[#fg.lines + 1] = {text = shorten_paths(fn), color = "normal"}
+    end
+    local fitems = {}
+    local fsize = mp.get_property_osd("file-size")
+    if fsize and fsize ~= "" then
+        fitems[#fitems + 1] = {label = "大小", value = fsize, value_color = "normal"}
+    end
+    local dc = mp.get_property_native("demuxer-cache-state", {})
+    local fw = 0
+    if dc and dc["fw-bytes"] then fw = dc["fw-bytes"] end
+    local secs = mp.get_property_number("demuxer-cache-duration", 0) or 0
+    if fw + secs > 0 then
+        fitems[#fitems + 1] = {
+            label = "缓存",
+            value = utils.format_bytes_humanized(fw) .. format(" (%.1f s)", secs),
+            value_color = "normal",
+        }
+    end
+    local filefmt = mp.get_property_osd("file-format")
+    if filefmt and filefmt ~= "" then
+        fitems[#fitems + 1] = {value = filefmt, value_color = "normal"}
+    end
+    add_summary_items(fg, fitems)
+    if #fg.lines > 0 then groups[#groups + 1] = fg end
+
+    -- 显示：输出/上下文、分辨率/刷新率/输出色彩、丢帧/最大亮度、帧耗时（单独一行）
+    local vo = mp.get_property_native("current-vo")
+    if vo then
+        local dg = {name = "显示", name_color = "header", value_color = "normal", lines = {}}
+        local v = tostring(vo)
+        local names = get_property_cached("display-names")
+        if names and names ~= "" then v = v .. " (" .. names .. ")" end
+        local line1 = {{value = v, value_color = "normal"}}
+        local ctx = mp.get_property_native("current-gpu-context")
+        if ctx and ctx ~= "" then
+            line1[#line1 + 1] = {value = tostring(ctx), value_color = "normal"}
+        end
+        add_summary_items(dg, line1)
+
+        local r, rt, od = get_video_target_params()
+        local line2 = {}
+        local res = compact_res_text(r, "w", "h")
+        if res then line2[#line2 + 1] = {value = res, value_color = "normal"} end
+        local fps = fps_text("display-fps", "estimated-display-fps", " Hz")
+        if fps then line2[#line2 + 1] = {label = "刷新率", value = fps, value_color = "normal"} end
+        local col = output_color_text(r)
+        if col then line2[#line2 + 1] = {value = col, value_color = "normal"} end
+        add_summary_items(dg, line2)
+
+        local line3 = {}
+        local dec = mp.get_property_osd("decoder-frame-drop-count")
+        local out = mp.get_property_osd("frame-drop-count")
+        if (dec and dec ~= "") or (out and out ~= "") then
+            local parts = {}
+            if dec and dec ~= "" then parts[#parts + 1] = dec .. " (解码)" end
+            if out and out ~= "" then parts[#parts + 1] = out .. " (输出)" end
+            local warn = (tonumber(dec) or 0) > 0 or (tonumber(out) or 0) > 0
+            line3[#line3 + 1] = {
+                label = "丢帧",
+                value = table.concat(parts, " · "),
+                value_color = warn and "warn" or "normal",
+            }
+        end
+        local ro = mp.get_property_native("video-out-params")
+        local cll = (r and r["max-cll"]) or (ro and ro["max-cll"])
+        if cll and cll > 0 then
+            line3[#line3 + 1] = {
+                label = "最大亮度",
+                value = format("%.0f", cll) .. " cd/m²",
+                value_color = "normal",
+            }
+        end
+        add_summary_items(dg, line3)
+
+        local perf = perf_summary_text()
+        if perf then
+            add_summary_items(dg, {{label = "帧耗时", value = perf, value_color = "video"}})
+        end
+        if #dg.lines > 0 then groups[#groups + 1] = dg end
+    end
+
+    -- 视频：编码/硬解、分辨率/帧率/码率/色彩
+    local vr = mp.get_property_native("video-params")
+    local vro = mp.get_property_native("video-out-params")
+    if not vr then vr = vro end
+    if vr then
+        local vg = {name = "视频", name_color = "header", value_color = "video", lines = {}}
+        local track = mp.get_property_native("current-tracks/video")
+        local codec = codec_text(track)
+        local hw = get_property_cached("hwdec-current")
+        if hw and (hw == "" or hw == "no") then hw = nil end
+        local line1 = {}
+        if codec then line1[#line1 + 1] = {value = codec, value_color = "video"} end
+        if hw then line1[#line1 + 1] = {label = "硬解", value = hw, value_color = "video"} end
+        add_summary_items(vg, line1)
+
+        local line2 = {}
+        local res = compact_res_text(vr, "w", "h")
+        if res then line2[#line2 + 1] = {value = res, value_color = "video"} end
+        if mp.get_property_native("current-tracks/video/image") == false then
+            local fps = fps_text("container-fps", "estimated-vf-fps", " fps")
+            if fps then line2[#line2 + 1] = {value = fps, value_color = "video"} end
+        end
+        local br = mp.get_property_osd("video-bitrate")
+        if br and br ~= "" then line2[#line2 + 1] = {label = "码率", value = br, value_color = "video"} end
+        local col = video_color_text(vr)
+        if col then line2[#line2 + 1] = {value = col, value_color = "video"} end
+        add_summary_items(vg, line2)
+        if #vg.lines > 0 then groups[#groups + 1] = vg end
+    end
+
+    -- 音频：编码；声道/采样率/码率/音量
+    local ar = mp.get_property_native("audio-params")
+    local aro = mp.get_property_native("audio-out-params") or ar
+    ar = ar or aro
+    if ar then
+        local ag = {name = "音频", name_color = "header", value_color = "audio", lines = {}}
+        local track = mp.get_property_native("current-tracks/audio")
+        local codec = codec_text(track)
+        if codec then
+            add_summary_items(ag, {{value = codec, value_color = "audio"}})
+        end
+        local line = {}
+        local channels = merge_audio(ar, aro, "channel-count")
+        if channels ~= nil then
+            line[#line + 1] = {value = tostring(channels) .. " 声道", value_color = "audio"}
+        end
+        local sr = merge_audio(ar, aro, "samplerate")
+        if sr ~= nil then
+            line[#line + 1] = {value = tostring(sr) .. " Hz", value_color = "audio"}
+        end
+        local br = mp.get_property_osd("audio-bitrate")
+        if br and br ~= "" then line[#line + 1] = {label = "码率", value = br, value_color = "audio"} end
+        local vol = mp.get_property_osd("ao-volume")
+        if vol and vol ~= "" then
+            local muted = mp.get_property_native("ao-mute") and " (静音)" or ""
+            line[#line + 1] = {label = "音量", value = vol .. "%" .. muted, value_color = "audio"}
+        end
+        add_summary_items(ag, line)
+        if #ag.lines > 0 then groups[#groups + 1] = ag end
+    end
+
+    return groups
+end
+
 local function default_stats()
+    eval_ass_formatting()
+    return {header = {}, rows = {}, summary = build_summary_groups()}
+end
+
+local function detail_stats()
     local R = {}
     eval_ass_formatting()
+    local hdr = {header_row("详细信息", scroll_hint())}
     add_file_rows(R, "normal", true, false)
-    add_video_out_rows(R)
-    add_video_rows(R)
-    add_audio_rows(R)
-    return finalize_page({}, R, false)
+    add_video_out_rows(R, true)
+    add_video_rows(R, true)
+    add_audio_rows(R, true)
+    return finalize_page(hdr, R, true)
 end
 
 local function vo_stats()
@@ -1635,6 +2189,8 @@ pages = {
     [o.key_page_4] = { idx = 4, f = keybinding_info, desc = "快捷键", scroll = true },
     [o.key_page_5] = { idx = 5, f = track_info, desc = "轨道信息", scroll = true },
     [o.key_page_0] = { idx = 0, f = perf_stats, desc = "内部性能", scroll = true },
+    -- 详细页：Shift+i（stats/display-stats-toggle）打开；不占用数字页键，可滚动、一项一行
+    [DETAIL_PAGE] = { f = detail_stats, desc = "详细信息", scroll = true, hidden = true },
 }
 
 -- Returns a function to record vsratio/jitter with the specified `skip` value
@@ -1693,6 +2249,26 @@ local function clear_ass()
 end
 
 local function page_to_plain(page)
+    if page.summary then
+        local out = {}
+        for _, g in ipairs(page.summary) do
+            out[#out + 1] = ""
+            out[#out + 1] = g.name or ""
+            for _, line in ipairs(g.lines or {}) do
+                if line.text then
+                    out[#out + 1] = "  " .. line.text
+                elseif line.items then
+                    local parts = {}
+                    for _, it in ipairs(line.items) do
+                        parts[#parts + 1] = it.label and (it.label .. " " .. tostring(it.value))
+                            or tostring(it.value)
+                    end
+                    out[#out + 1] = "  " .. table.concat(parts, " · ")
+                end
+            end
+        end
+        return table.concat(out, "\n")
+    end
     local out = {}
     local max_key = 0
     for _, r in ipairs(page.rows or {}) do
@@ -1721,6 +2297,15 @@ end
 local function print_page(page, after_scroll)
     local p = pages[page].f(after_scroll)
     if o.use_ass then
+        if p.summary ~= nil then
+            local layout = render_summary(p.summary, "shrink")
+            if layout then
+                submit_ass(layout.ass, layout.W, layout.H)
+            else
+                clear_ass()
+            end
+            return
+        end
         local rows = {}
         local header_count = 0
         for _, r in ipairs(p.header or {}) do rows[#rows + 1] = r; header_count = header_count + 1 end
@@ -1869,16 +2454,20 @@ local function add_page_bindings()
             if display_timer.oneshot then display_timer:kill(); display_timer:resume() end
         end
     end
-    for k, _ in pairs(pages) do
-        mp.add_forced_key_binding(k, "__forced_" .. k, a(k), {repeatable=true})
+    for k, page in pairs(pages) do
+        if not page.hidden then
+            mp.add_forced_key_binding(k, "__forced_" .. k, a(k), {repeatable=true})
+        end
     end
     update_scroll_bindings(curr_page)
     bind_exit()
 end
 
 local function remove_page_bindings()
-    for k, _ in pairs(pages) do
-        mp.remove_key_binding("__forced_" .. k)
+    for k, page in pairs(pages) do
+        if not page.hidden then
+            mp.remove_key_binding("__forced_" .. k)
+        end
     end
     unbind_scroll()
     unbind_search()
@@ -1943,24 +2532,44 @@ display_timer = mp.add_periodic_timer(o.duration,
     end)
 display_timer:kill()
 
--- Single invocation key binding
-mp.add_key_binding(nil, "display-stats", function() process_key_binding(true) end,
-    {repeatable=true})
+-- Single invocation key binding（i：默认摘要页，一次性显示）
+mp.add_key_binding(nil, "display-stats", function()
+    if not display_timer:is_enabled() then curr_page = o.key_page_1 end
+    process_key_binding(true)
+end, {repeatable=true})
 
--- Toggling key binding
-mp.add_key_binding(nil, "display-stats-toggle", function() process_key_binding(false) end,
-    {repeatable=false})
+-- Toggling key binding（Shift+i：打开/关闭常驻详细页）
+mp.add_key_binding(nil, "display-stats-toggle", function()
+    if display_timer:is_enabled() then
+        if display_timer.oneshot then
+            -- 当前是一次性摘要：关掉它并切到常驻详细页
+            display_timer:kill()
+            clear_screen()
+            remove_page_bindings()
+            if searched_text then input.terminate() end
+            curr_page = DETAIL_PAGE
+            process_key_binding(false)
+        else
+            process_key_binding(false)
+        end
+    else
+        curr_page = DETAIL_PAGE
+        process_key_binding(false)
+    end
+end, {repeatable=false})
 
 for k, page in pairs(pages) do
-    mp.add_key_binding(nil, "display-page-" .. page.idx, function()
-        curr_page = k
-        process_key_binding(true)
-    end, {repeatable=true})
+    if not page.hidden and page.idx ~= nil then
+        mp.add_key_binding(nil, "display-page-" .. page.idx, function()
+            curr_page = k
+            process_key_binding(true)
+        end, {repeatable=true})
 
-    mp.add_key_binding(nil, "display-page-" .. page.idx .. "-toggle", function()
-        curr_page = k
-        process_key_binding(false)
-    end, {repeatable=false})
+        mp.add_key_binding(nil, "display-page-" .. page.idx .. "-toggle", function()
+            curr_page = k
+            process_key_binding(false)
+        end, {repeatable=false})
+    end
 end
 
 mp.register_event("video-reconfig",
