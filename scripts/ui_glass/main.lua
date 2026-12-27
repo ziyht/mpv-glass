@@ -171,6 +171,7 @@ end
 opt.read_options(options, 'ui_glass', handle_options)
 -- Normalize values
 -- 2026-12-26: 玻璃风格设置（运行态持久化到 script-opts/ui_glass.state，覆盖 conf 默认值；conf 只放默认值）
+-- 2026-12-27: 同一文件也保存字幕菜单改过的项（键 = mpv 属性名，只含菜单涉及的属性）
 local function normalize_glass_style(v) return v == 'liquid' and 'liquid' or 'classic' end
 local function normalize_glass_auto_dim(v)
 	return (v == 'yes' or v == 'no') and v or 'auto'
@@ -178,22 +179,33 @@ end
 options['glass-style'] = normalize_glass_style(options['glass-style'])
 options['glass-auto-dim'] = normalize_glass_auto_dim(options['glass-auto-dim'])
 local GLASS_STATE_PATH = mp.command_native({'expand-path', '~~/script-opts/ui_glass.state'})
-local glass_settings = {style = options['glass-style'], auto_dim = options['glass-auto-dim']}
+local ui_state = {}
 do
 	local f = io.open(GLASS_STATE_PATH, 'r')
 	if f then
 		for line in f:lines() do
-			local k, v = line:match('^%s*([%w_]+)%s*=%s*(.-)%s*$')
-			if k == 'glass_style' then glass_settings.style = normalize_glass_style(v)
-			elseif k == 'glass_auto_dim' then glass_settings.auto_dim = normalize_glass_auto_dim(v) end
+			local k, v = line:match('^%s*([%w_%-]+)%s*=%s*(.-)%s*$')
+			if k then ui_state[k] = v end
 		end
 		f:close()
 	end
 end
-local function save_glass_state()
+local glass_settings = {
+	style = normalize_glass_style(ui_state.glass_style or options['glass-style']),
+	auto_dim = normalize_glass_auto_dim(ui_state.glass_auto_dim or options['glass-auto-dim']),
+}
+local SUB_STATE_KEYS = {} -- 字幕菜单持久化的属性名（见下方字幕设置）
+local function save_ui_state()
 	local f = io.open(GLASS_STATE_PATH, 'w')
 	if f then
-		f:write(string.format('glass_style=%s\nglass_auto_dim=%s\n', glass_settings.style, glass_settings.auto_dim))
+		local lines = {
+			'glass_style=' .. glass_settings.style,
+			'glass_auto_dim=' .. glass_settings.auto_dim,
+		}
+		for _, k in ipairs(SUB_STATE_KEYS) do
+			if ui_state[k] then lines[#lines + 1] = k .. '=' .. ui_state[k] end
+		end
+		f:write(table.concat(lines, '\n') .. '\n')
 		f:close()
 	end
 end
@@ -385,7 +397,7 @@ update_config()
 -- Default menu items
 function create_default_menu_items()
 	return {
-		{title = t('Subtitles'), value = 'script-binding ui_glass/subtitles'},
+		{title = t('Subtitles'), items = get_subtitle_menu_items()},
 		{title = t('Audio tracks'), value = 'script-binding ui_glass/audio'},
 		{title = t('Stream quality'), value = 'script-binding ui_glass/stream-quality'},
 		{title = t('Playlist'), value = 'script-binding ui_glass/items'},
@@ -560,19 +572,226 @@ local function set_glass_style(value)
 	local v = normalize_glass_style(value)
 	if v == glass_settings.style then return end
 	glass_settings.style = v
-	save_glass_state()
+	save_ui_state()
 	apply_glass_settings()
 end
 local function set_glass_auto_dim(value)
 	local v = normalize_glass_auto_dim(value)
 	if v == glass_settings.auto_dim then return end
 	glass_settings.auto_dim = v
-	save_glass_state()
+	save_ui_state()
 	apply_glass_settings()
 end
 mp.register_script_message('set-glass-style', set_glass_style)
 mp.register_script_message('set-glass-auto-dim', set_glass_auto_dim)
 apply_glass_settings()
+
+-- 2026-12-27: 字幕菜单（右键主菜单「字幕」子菜单）；轨道/外挂/下载仍复用 ui_glass/subtitles，样式项写 ui_glass.state 并在 file-loaded 后重套
+local SUB_PROPS = {'sub-delay', 'sub-font', 'sub-font-size', 'sub-bold', 'sub-italic', 'sub-color',
+	'sub-border-size', 'sub-border-color', 'sub-shadow-offset', 'sub-shadow-color', 'sub-blur', 'sub-pos',
+	'sub-scale-with-window', 'sub-ass-scale-with-window', 'sub-ass-override'}
+for _, p in ipairs(SUB_PROPS) do SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = p end
+local SUB_CONF_ASS_OVERRIDE = mp.get_property('options/sub-ass-override') or 'scale'
+local function apply_sub_settings()
+	for _, p in ipairs(SUB_PROPS) do
+		local v = ui_state[p]
+		if v then mp.set_property(p, v) end
+	end
+end
+apply_sub_settings()
+local function fmt_num(v)
+	local s = string.format('%.2f', tonumber(v) or 0):gsub('%.?0+$', '')
+	return s == '-0' and '0' or s
+end
+local function norm_color(v)
+	local h = tostring(v or ''):upper():match('^#(%x+)$')
+	if not h then return tostring(v or ''):upper() end
+	if #h == 6 then return 'FF' .. h end
+	if #h == 8 then return h end
+	return '#' .. h
+end
+local function color_hex(prop)
+	local h = norm_color(mp.get_property(prop))
+	return h:sub(1, 2) == 'FF' and '#' .. h:sub(3) or '#' .. h
+end
+local function hex_encode(s)
+	return (tostring(s):gsub('.', function(c) return string.format('%02x', c:byte()) end))
+end
+local function hex_decode(s)
+	return (tostring(s or ''):gsub('%x%x', function(h) return string.char(tonumber(h, 16)) end))
+end
+local function sub_cmd(action, key, value)
+	return 'script-message-to ui_glass subtitle-menu ' .. action .. ' ' .. key .. ' ' .. hex_encode(value)
+end
+local function set_item(title, key, value, active, hint)
+	return {title = title, hint = hint, value = sub_cmd('set', key, value), active = active, keep_open = true}
+end
+local function step_item(title, key, delta, hint)
+	return {title = title, hint = hint, value = sub_cmd('step', key, delta), keep_open = true}
+end
+local SUB_COLORS = {
+	{'白色', '#FFFFFF'}, {'黄色', '#FFFF00'}, {'青色', '#00FFFF'}, {'绿色', '#00FF00'},
+	{'红色', '#FF0000'}, {'蓝色', '#0000FF'}, {'橙色', '#FFA500'}, {'粉色', '#FFC0CB'},
+	{'黑色', '#000000'}, {'透明', '#00000000'},
+}
+local SUB_NUM = {
+	['sub-font-size'] = {tiers = {16, 20, 24, 28, 32, 36, 38, 40, 44, 48, 52, 56, 64, 72, 80, 96}, step = 2, min = 1, max = 9000},
+	['sub-border-size'] = {tiers = {0, 1, 2, 3, 4, 5, 6, 8}, step = 1, min = 0, max = 100},
+	['sub-shadow-offset'] = {tiers = {0, 1, 2, 3, 4, 5, 6, 8}, step = 1, min = -20, max = 100},
+	['sub-blur'] = {tiers = {0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10}, step = 0.5, min = 0, max = 20},
+	['sub-pos'] = {tiers = {100, 95, 90, 85, 80, 75, 70, 60, 50, 25, 0}, step = 2, min = 0, max = 150, suffix = '%', note = '纯文本'},
+}
+local function num_item(prop, title)
+	local spec, cur = SUB_NUM[prop], tonumber(mp.get_property(prop)) or 0
+	local items = {}
+	for _, v in ipairs(spec.tiers) do
+		items[#items + 1] = set_item(fmt_num(v) .. (spec.suffix or ''), prop, fmt_num(v), math.abs(cur - v) < 0.005)
+	end
+	items[#items].separator = true
+	items[#items + 1] = step_item('减小', prop, -spec.step)
+	items[#items + 1] = step_item('增大', prop, spec.step)
+	local hint = fmt_num(cur) .. (spec.suffix or '')
+	if spec.note then hint = hint .. ' · ' .. spec.note end
+	return {title = title, hint = hint, items = items}
+end
+local function color_item(prop, title)
+	local cur = norm_color(mp.get_property(prop))
+	local found = false
+	for _, c in ipairs(SUB_COLORS) do if norm_color(c[2]) == cur then found = true end end
+	local items = {}
+	if not found then items[1] = set_item('当前颜色', prop, '#' .. cur, true, color_hex(prop)) end
+	for _, c in ipairs(SUB_COLORS) do
+		items[#items + 1] = set_item(c[1], prop, c[2], norm_color(c[2]) == cur, c[2])
+	end
+	return {title = title, hint = color_hex(prop), items = items}
+end
+local SUB_FONT_LIST
+local function get_font_list()
+	if SUB_FONT_LIST then return SUB_FONT_LIST end
+	local names = {}
+	local res = mp.command_native({name = 'subprocess', capture_stdout = true, playback_only = false,
+		args = {'fc-list', ':', 'family'}})
+	if res and res.status == 0 and res.stdout then
+		for line in res.stdout:gmatch('[^\n]+') do
+			for name in line:gmatch('[^,]+') do
+				name = trim(name):gsub('\\(.)', '%1')
+				if #name > 0 and name:sub(1, 1) ~= '.' then names[name] = true end
+			end
+		end
+	end
+	SUB_FONT_LIST = {}
+	for name in pairs(names) do SUB_FONT_LIST[#SUB_FONT_LIST + 1] = name end
+	table.sort(SUB_FONT_LIST, function(a, b) return a:lower() < b:lower() end)
+	return SUB_FONT_LIST
+end
+local function font_item(title)
+	local cur = mp.get_property('sub-font') or ''
+	local items = {}
+	if cur ~= '' then
+		items[1] = set_item(cur, 'sub-font', cur, true, '当前')
+		items[1].separator = true
+	end
+	for _, name in ipairs(get_font_list()) do
+		if name ~= cur then items[#items + 1] = set_item(name, 'sub-font', name, false) end
+	end
+	return {title = title, hint = cur, items = items}
+end
+local function yes_no(key, cur)
+	return {
+		set_item('开', key, 'yes', cur == true),
+		set_item('关', key, 'no', cur == false),
+	}
+end
+function get_subtitle_menu_items()
+	local delay = tonumber(mp.get_property('sub-delay')) or 0
+	local st, sa = mp.get_property_bool('sub-scale-with-window'), mp.get_property_bool('sub-ass-scale-with-window')
+	local scale_hint = st and sa and '开' or (not st and not sa and '关')
+		or ('文本' .. (st and '开' or '关') .. ' / ASS' .. (sa and '开' or '关'))
+	local ass = mp.get_property('sub-ass-override') or SUB_CONF_ASS_OVERRIDE
+	local ass_on = ass ~= 'force'
+	local style_footnote = '纯文本字幕（SRT 等）：字体、字号、粗斜体、颜色、描边、阴影设置全部生效。'
+		.. 'ASS 字幕：开启「使用字幕自带样式」时保持原有样式，关闭后上述设置才对 ASS 字幕生效。'
+	return {
+		{title = '选择字幕', hint = '轨道 / 外挂 / 在线', icon = 'chevron_right', value = 'script-binding ui_glass/subtitles'},
+		{title = '字幕延迟', hint = delay == 0 and '0 秒' or ((delay > 0 and '+' or '') .. fmt_num(delay) .. ' 秒'),
+			footnote = '字幕时间偏移（sub-delay），步进 0.5 秒；重置为 0。', items = {
+				step_item('−0.5 秒', 'sub-delay', -0.5),
+				step_item('+0.5 秒', 'sub-delay', 0.5),
+				set_item('重置', 'sub-delay', '0'),
+			}},
+		{title = '字体', hint = '纯文本 · ASS需关自带样式', footnote = style_footnote, items = {
+			font_item('字体'),
+			num_item('sub-font-size', '字号'),
+			{title = '粗体', hint = mp.get_property_bool('sub-bold') and '开' or '关',
+				items = yes_no('sub-bold', mp.get_property_bool('sub-bold'))},
+			{title = '斜体', hint = mp.get_property_bool('sub-italic') and '开' or '关',
+				items = yes_no('sub-italic', mp.get_property_bool('sub-italic'))},
+			color_item('sub-color', '文字颜色'),
+		}},
+		{title = '描边与阴影', hint = '纯文本 · ASS需关自带样式', footnote = style_footnote, items = {
+			num_item('sub-border-size', '描边粗细'),
+			color_item('sub-border-color', '描边颜色'),
+			num_item('sub-shadow-offset', '阴影距离'),
+			color_item('sub-shadow-color', '阴影颜色'),
+			num_item('sub-blur', '阴影模糊'),
+		}},
+		{title = '位置与缩放', footnote = '「垂直位置」作用于纯文本字幕（sub-pos），ASS 位置由字幕自身排版决定。'
+			.. '「随窗口缩放」同时设置 sub-scale-with-window 与 sub-ass-scale-with-window；'
+			.. '「使用字幕自带样式」开启时保持 ASS 原有样式，关闭时 sub-ass-override=force，上方样式设置对 ASS 生效。', items = {
+			num_item('sub-pos', '垂直位置'),
+			{title = '随窗口缩放', hint = scale_hint, items = {
+				set_item('开', 'scale-with-window', 'yes', st and sa, '文本与 ASS 均随窗口缩放'),
+				set_item('关', 'scale-with-window', 'no', not st and not sa, '文本与 ASS 按视频分辨率缩放'),
+			}},
+			{title = '使用字幕自带样式', hint = ass_on and '开 · 原样' or '关 · 套用上方', items = {
+				set_item('开', 'ass-override', 'on', ass_on, '保持 ASS 原有样式（当前 ' .. SUB_CONF_ASS_OVERRIDE .. '）'),
+				set_item('关', 'ass-override', 'off', not ass_on, '上方样式对 ASS 生效（force）'),
+			}},
+		}},
+	}
+end
+local menu_refresh_pending = false
+local function schedule_menu_refresh()
+	if menu_refresh_pending then return end
+	menu_refresh_pending = true
+	mp.add_timeout(0.01, function()
+		menu_refresh_pending = false
+		local menu = Menu:is_open('menu')
+		if menu then menu:update({type = 'menu', items = get_menu_items(), search_submenus = true}) end
+	end)
+end
+local function set_sub_prop(key, value)
+	if key == 'scale-with-window' then
+		for _, p in ipairs({'sub-scale-with-window', 'sub-ass-scale-with-window'}) do
+			mp.set_property(p, value)
+			ui_state[p] = value
+		end
+	elseif key == 'ass-override' then
+		if value == 'off' then
+			mp.set_property('sub-ass-override', 'force')
+			ui_state['sub-ass-override'] = 'force'
+		else
+			mp.set_property('sub-ass-override', SUB_CONF_ASS_OVERRIDE)
+			ui_state['sub-ass-override'] = nil
+		end
+	else
+		mp.set_property(key, value)
+		ui_state[key] = value
+	end
+	save_ui_state()
+	schedule_menu_refresh()
+end
+mp.register_script_message('subtitle-menu', function(action, key, value)
+	if action == 'step' then
+		local spec = SUB_NUM[key]
+		local cur = tonumber(mp.get_property(key)) or 0
+		local v = cur + (tonumber(hex_decode(value)) or 0)
+		if spec then v = clamp(spec.min or -math.huge, v, spec.max or math.huge) end
+		set_sub_prop(key, fmt_num(v))
+	elseif action == 'set' and key then
+		set_sub_prop(key, hex_decode(value))
+	end
+end)
 
 -- Determine path to ziggy
 do
@@ -810,6 +1029,7 @@ end
 --[[ STATE HOOKS ]]
 
 mp.register_event('file-loaded', function()
+	apply_sub_settings() -- profile 应用完后重套字幕菜单里持久化的设置
 	local path = normalize_path(mp.get_property_native('path'))
 	itable_delete_value(state.history, path)
 	state.history[#state.history + 1] = path

@@ -628,29 +628,40 @@ do
 
 	-- 2026-12-26 fix: get_menu_items 会缓存结果，下面「每次打开都重建」的那段原先排在缓存返回之后，只在第一次打开时执行过，
 	-- 所以切换风格后重新打开菜单，选中标记一直停在最初的选项上。刷新放到缓存返回之前，每次打开都按当前设置重建。
-	local function refresh_glass_menu_items(items)
-		if not get_glass_menu_items then return items end
-		local submenu = {title = '玻璃风格', items = get_glass_menu_items()}
-		local replaced = false
-		for i, item in ipairs(items) do
-			if item.title == '玻璃风格' then
-				items[i] = submenu
-				replaced = true
-				break
+	-- 2026-12-27: 同样每次刷新「字幕」子菜单（当前值/勾选态），并保留旧菜单项的匹配逻辑。
+	local function refresh_dynamic_menu_items(items)
+		if get_glass_menu_items then
+			local submenu = {title = '玻璃风格', items = get_glass_menu_items()}
+			local replaced = false
+			for i, item in ipairs(items) do
+				if item.title == '玻璃风格' then
+					items[i] = submenu
+					replaced = true
+					break
+				end
+			end
+			if not replaced then
+				local at = #items + 1
+				for i, item in ipairs(items) do
+					if item.value == 'quit' or item.title == t('Quit') or item.title == '退出' then at = i break end
+				end
+				table.insert(items, at, submenu)
 			end
 		end
-		if not replaced then
-			local at = #items + 1
+		if get_subtitle_menu_items then
+			local submenu = {title = t('Subtitles'), items = get_subtitle_menu_items()}
 			for i, item in ipairs(items) do
-				if item.value == 'quit' or item.title == t('Quit') or item.title == '退出' then at = i break end
+				if item.title == t('Subtitles') or item.value == 'script-binding ui_glass/subtitles' then
+					items[i] = submenu
+					break
+				end
 			end
-			table.insert(items, at, submenu)
 		end
 		return items
 	end
 
 	function get_menu_items()
-		if menu_items then return refresh_glass_menu_items(menu_items) end
+		if menu_items then return refresh_dynamic_menu_items(menu_items) end
 
 		local all_user_bindings = get_all_user_bindings()
 		local main_menu = {items = {}, items_by_command = {}}
@@ -718,7 +729,7 @@ do
 		end
 
 		menu_items = #main_menu.items > 0 and main_menu.items or create_default_menu_items()
-		return refresh_glass_menu_items(menu_items)
+		return refresh_dynamic_menu_items(menu_items)
 	end
 end
 
