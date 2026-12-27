@@ -10,8 +10,8 @@
 -- 本项目的改动（2026-12-27，分支 stats-display）：
 --   1. 统计脚本只采集数据、处理按键 / 定时刷新，不再自己画 ASS：
 --      把整理好的三列（分类 / 项 / 值）分组通过 script-message 发给 ui_glass，
---      由 scripts/ui_glass/elements/Stats.lua 用菜单同款玻璃底板、字体、字号分档、
---      光晕和行高画出来（经典 / 液态玻璃都跟随全局风格）。关闭时通知 ui_glass 移除元素。
+--      由 scripts/ui_glass/elements/Stats.lua 用菜单同款玻璃底板、字体、
+--      stats.conf 的 font_size_tiers 字号分档、光晕和行高画出来（经典 / 液态玻璃都跟随全局风格）。关闭时通知 ui_glass 移除元素。
 --   2. 默认页（i，MERGED.default，19 行）：相关短项合并成一行（「· 标签 值」）；
 --      详细页（Shift+i，PLAIN.detail，33 行）：一项一行、可上下滚动、不省略。
 --      行内容 / 分组 / 合并方式照搬用户定稿的网页预览，数值全部实时读 mpv 属性。
@@ -115,8 +115,11 @@ local o = {
 
     bindlist = "no",  -- print page 4 to the terminal on startup and quit mpv
 
-    -- ── 本项目旧版样式选项（保留读取以免旧配置文件报未知选项；现由 ui_glass 统一渲染） ──
-    font_size_tiers = "1080:19, 2160:20, 2820:20",
+    -- ── 本项目样式选项 ──
+    -- 统计页字号（CSS px；按 OSD 物理高度分档，低于 1080 档按 tiered 规则缩小、0.75 封底）。
+    -- 1080 档画面（1920×1080）默认 30px；4K / 5K 档 32px。间距 / 底板均按该字号成倍缩放。
+    font_size_tiers = "1080:30, 2160:32, 2820:32",
+    -- 以下旧版自绘样式选项仅保留读取以免旧配置文件报未知选项（现由 ui_glass 统一渲染）
     panel_color = "0B0E14",
     panel_opacity = 0.85,
     panel_border_opacity = 0.16,
@@ -969,6 +972,9 @@ local last_sent_json = nil
 local stats_shown = false
 
 local function send_stats_update(payload)
+    if type(payload) == "table" and payload.font_size_tiers == nil then
+        payload.font_size_tiers = o.font_size_tiers
+    end
     local json = utils.format_json(payload)
     if not json then return end
     if stats_shown and json == last_sent_json then return end
