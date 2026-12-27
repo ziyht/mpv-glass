@@ -1336,6 +1336,26 @@ mp.register_script_message('flash-elements', function(elements) Elements:flash(c
 mp.register_script_message('overwrite-binding', function(name, command) key_binding_overwrites[name] = command end)
 mp.register_script_message('disable-elements', function(id, elements) Manager:disable(id, elements) end)
 
+-- 2026-12-27（分支 stats-display）：统计页由 scripts/stats.lua 采集数据、处理按键，
+-- 这里只负责把三列内容交给 elements/Stats 用菜单同款玻璃风格画出来（打开时创建元素、关闭时移除）。
+mp.register_script_message('stats-update', function(json)
+	local data = utils.parse_json(json)
+	if type(data) ~= 'table' or type(data.rows) ~= 'table' then
+		msg.error('stats-update: received json didn\'t produce a table with stats rows')
+		return
+	end
+	if not Elements:has('stats') then require('elements/Stats'):new() end
+	Elements:maybe('stats', 'update_data', data)
+	request_render()
+end)
+mp.register_script_message('stats-scroll', function(delta)
+	local d = tonumber(delta)
+	if d and Elements:has('stats') then Elements:maybe('stats', 'scroll_by', d) end
+end)
+mp.register_script_message('stats-hide', function()
+	if Elements:has('stats') then Elements:remove('stats') end
+end)
+
 --[[ ELEMENTS ]]
 
 -- Dynamic elements
