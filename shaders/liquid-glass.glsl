@@ -22,6 +22,9 @@
 // 液态风格的光学参数 lg_refract / lg_disp / lg_fresnel / lg_vib / lg_blur 取 liquid-glass 主题运行时的值
 // （2026-12-26 实测参考项目 shader.lua 下发的 mzg_*：refract=1.00、disp=0.35、fresnel=0.70、vib=1.00、blur=0.14），
 // classic 风格不读它们（着色器指令之间不能夹注释，所以说明写在这里）。
+// 2026-12-27: lg_sp_blur / lg_sp_sat / lg_sp_top / lg_sp_mid / lg_sp_bot / lg_sp_midpos / lg_sp_y / lg_sp_h
+// 是统计页独立底板参数（仅 lg_Nk = 3 的统计页 rect 生效，其它底板 stats=0 不受影响）：对应预览
+// backdrop-filter blur(2.5px)≈0.09f + saturate(1.2) + 白色竖向渐变 .16→.04@45%→.12。
 //!PARAM lg_on
 //!TYPE DYNAMIC int
 //!MINIMUM 0
@@ -559,6 +562,43 @@
 //!MAXIMUM 1.0
 0.14
 
+//!PARAM lg_sp_blur
+//!TYPE DYNAMIC float
+//!MINIMUM 0.0
+//!MAXIMUM 32.0
+0.0
+//!PARAM lg_sp_sat
+//!TYPE DYNAMIC float
+//!MINIMUM 0.5
+//!MAXIMUM 2.0
+1.2
+//!PARAM lg_sp_top
+//!TYPE DYNAMIC float
+//!MINIMUM 0.0
+//!MAXIMUM 1.0
+0.0
+//!PARAM lg_sp_mid
+//!TYPE DYNAMIC float
+//!MINIMUM 0.0
+//!MAXIMUM 1.0
+0.0
+//!PARAM lg_sp_bot
+//!TYPE DYNAMIC float
+//!MINIMUM 0.0
+//!MAXIMUM 1.0
+0.0
+//!PARAM lg_sp_midpos
+//!TYPE DYNAMIC float
+//!MINIMUM 0.01
+//!MAXIMUM 0.99
+0.45
+//!PARAM lg_sp_y
+//!TYPE DYNAMIC float
+0.0
+//!PARAM lg_sp_h
+//!TYPE DYNAMIC float
+0.0
+
 //!BUFFER LG_ACC_STATE
 //!VAR float acc_mean[2304];
 //!VAR float acc_peak[2304];
@@ -793,9 +833,10 @@ struct LgSurf {
     float distance_px;
     vec4 material;   // x = opacity during fades, y = menu weight, z = bezel width, w = dim (parent menu)
     vec2 body_ray;   // displacement on the shallow inner face, in picture pixels
+    float stats;     // 1 = 统计页专用底板（轻模糊 + 饱和度 + 白色竖向渐变），其余底板 0
 };
 
-LgSurf lg_liq_box(vec2 p, float x, float y, float w, float h, float r, float alpha, float menu, float dim) {
+LgSurf lg_liq_box(vec2 p, float x, float y, float w, float h, float r, float alpha, float menu, float dim, float stats) {
     vec2 half_size = 0.5 * vec2(w, h) * HOOKED_size;
     float short_half = min(half_size.x, half_size.y);
     float rad = min(r * HOOKED_size.y, short_half);
@@ -808,6 +849,7 @@ LgSurf lg_liq_box(vec2 p, float x, float y, float w, float h, float r, float alp
     s.distance_px = distance_px;
     s.material = vec4(alpha, menu, bezel, dim);
     s.body_ray = to_center * gain;
+    s.stats = stats;
     return s;
 }
 
@@ -817,6 +859,7 @@ void lg_liq_accum(LgSurf box, float merged, float k_merge, inout LgSurf group, i
         float weight = clamp(0.5 + 0.5 * (box.distance_px - group.distance_px) / max(k_merge, 1e-4), 0.0, 1.0);
         group.material = mix(box.material, group.material, weight);
         group.body_ray = mix(box.body_ray, group.body_ray, weight);
+        group.stats = mix(box.stats, group.stats, weight);
         group.distance_px = lg_smin(group.distance_px, box.distance_px, k_merge);
     } else if (box.distance_px < single.distance_px) {
         single = box;
@@ -826,25 +869,25 @@ void lg_liq_accum(LgSurf box, float merged, float k_merge, inout LgSurf group, i
 // 2026-12-26: 相邻玻璃块融合：声明可融合（lg_Ng=1）的顶栏小底板之间用平滑最小值连成一体，
 // 距离靠近时属性按邻近程度混合；其余底板各算各的。classic 风格不走这里（见 lg_sdf_a）。
 LgSurf lg_liq_surface(vec2 p) {
-    LgSurf group; group.distance_px = 1e6; group.material = vec4(0.0); group.body_ray = vec2(0.0);
+    LgSurf group; group.distance_px = 1e6; group.material = vec4(0.0); group.body_ray = vec2(0.0); group.stats = 0.0;
     LgSurf single = group;
     float km = 22.0 * lg_u;
-    if (lg_0w > 0.0) lg_liq_accum(lg_liq_box(p, lg_0x, lg_0y, lg_0w, lg_0h, lg_0r, lg_0a, lg_liq_menu(lg_0k), lg_0d), lg_0g, km, group, single);
-    if (lg_1w > 0.0) lg_liq_accum(lg_liq_box(p, lg_1x, lg_1y, lg_1w, lg_1h, lg_1r, lg_1a, lg_liq_menu(lg_1k), lg_1d), lg_1g, km, group, single);
-    if (lg_2w > 0.0) lg_liq_accum(lg_liq_box(p, lg_2x, lg_2y, lg_2w, lg_2h, lg_2r, lg_2a, lg_liq_menu(lg_2k), lg_2d), lg_2g, km, group, single);
-    if (lg_3w > 0.0) lg_liq_accum(lg_liq_box(p, lg_3x, lg_3y, lg_3w, lg_3h, lg_3r, lg_3a, lg_liq_menu(lg_3k), lg_3d), lg_3g, km, group, single);
-    if (lg_4w > 0.0) lg_liq_accum(lg_liq_box(p, lg_4x, lg_4y, lg_4w, lg_4h, lg_4r, lg_4a, lg_liq_menu(lg_4k), lg_4d), lg_4g, km, group, single);
-    if (lg_5w > 0.0) lg_liq_accum(lg_liq_box(p, lg_5x, lg_5y, lg_5w, lg_5h, lg_5r, lg_5a, lg_liq_menu(lg_5k), lg_5d), lg_5g, km, group, single);
-    if (lg_6w > 0.0) lg_liq_accum(lg_liq_box(p, lg_6x, lg_6y, lg_6w, lg_6h, lg_6r, lg_6a, lg_liq_menu(lg_6k), lg_6d), lg_6g, km, group, single);
-    if (lg_7w > 0.0) lg_liq_accum(lg_liq_box(p, lg_7x, lg_7y, lg_7w, lg_7h, lg_7r, lg_7a, lg_liq_menu(lg_7k), lg_7d), lg_7g, km, group, single);
-    if (lg_8w > 0.0) lg_liq_accum(lg_liq_box(p, lg_8x, lg_8y, lg_8w, lg_8h, lg_8r, lg_8a, lg_liq_menu(lg_8k), lg_8d), lg_8g, km, group, single);
-    if (lg_9w > 0.0) lg_liq_accum(lg_liq_box(p, lg_9x, lg_9y, lg_9w, lg_9h, lg_9r, lg_9a, lg_liq_menu(lg_9k), lg_9d), lg_9g, km, group, single);
-    if (lg_10w > 0.0) lg_liq_accum(lg_liq_box(p, lg_10x, lg_10y, lg_10w, lg_10h, lg_10r, lg_10a, lg_liq_menu(lg_10k), lg_10d), lg_10g, km, group, single);
-    if (lg_11w > 0.0) lg_liq_accum(lg_liq_box(p, lg_11x, lg_11y, lg_11w, lg_11h, lg_11r, lg_11a, lg_liq_menu(lg_11k), lg_11d), lg_11g, km, group, single);
-    if (lg_12w > 0.0) lg_liq_accum(lg_liq_box(p, lg_12x, lg_12y, lg_12w, lg_12h, lg_12r, lg_12a, lg_liq_menu(lg_12k), lg_12d), lg_12g, km, group, single);
-    if (lg_13w > 0.0) lg_liq_accum(lg_liq_box(p, lg_13x, lg_13y, lg_13w, lg_13h, lg_13r, lg_13a, lg_liq_menu(lg_13k), lg_13d), lg_13g, km, group, single);
-    if (lg_14w > 0.0) lg_liq_accum(lg_liq_box(p, lg_14x, lg_14y, lg_14w, lg_14h, lg_14r, lg_14a, lg_liq_menu(lg_14k), lg_14d), lg_14g, km, group, single);
-    if (lg_15w > 0.0) lg_liq_accum(lg_liq_box(p, lg_15x, lg_15y, lg_15w, lg_15h, lg_15r, lg_15a, lg_liq_menu(lg_15k), lg_15d), lg_15g, km, group, single);
+    if (lg_0w > 0.0) lg_liq_accum(lg_liq_box(p, lg_0x, lg_0y, lg_0w, lg_0h, lg_0r, lg_0a, lg_liq_menu(lg_0k), lg_0d, lg_0k > 2.5 ? 1.0 : 0.0), lg_0g, km, group, single);
+    if (lg_1w > 0.0) lg_liq_accum(lg_liq_box(p, lg_1x, lg_1y, lg_1w, lg_1h, lg_1r, lg_1a, lg_liq_menu(lg_1k), lg_1d, lg_1k > 2.5 ? 1.0 : 0.0), lg_1g, km, group, single);
+    if (lg_2w > 0.0) lg_liq_accum(lg_liq_box(p, lg_2x, lg_2y, lg_2w, lg_2h, lg_2r, lg_2a, lg_liq_menu(lg_2k), lg_2d, lg_2k > 2.5 ? 1.0 : 0.0), lg_2g, km, group, single);
+    if (lg_3w > 0.0) lg_liq_accum(lg_liq_box(p, lg_3x, lg_3y, lg_3w, lg_3h, lg_3r, lg_3a, lg_liq_menu(lg_3k), lg_3d, lg_3k > 2.5 ? 1.0 : 0.0), lg_3g, km, group, single);
+    if (lg_4w > 0.0) lg_liq_accum(lg_liq_box(p, lg_4x, lg_4y, lg_4w, lg_4h, lg_4r, lg_4a, lg_liq_menu(lg_4k), lg_4d, lg_4k > 2.5 ? 1.0 : 0.0), lg_4g, km, group, single);
+    if (lg_5w > 0.0) lg_liq_accum(lg_liq_box(p, lg_5x, lg_5y, lg_5w, lg_5h, lg_5r, lg_5a, lg_liq_menu(lg_5k), lg_5d, lg_5k > 2.5 ? 1.0 : 0.0), lg_5g, km, group, single);
+    if (lg_6w > 0.0) lg_liq_accum(lg_liq_box(p, lg_6x, lg_6y, lg_6w, lg_6h, lg_6r, lg_6a, lg_liq_menu(lg_6k), lg_6d, lg_6k > 2.5 ? 1.0 : 0.0), lg_6g, km, group, single);
+    if (lg_7w > 0.0) lg_liq_accum(lg_liq_box(p, lg_7x, lg_7y, lg_7w, lg_7h, lg_7r, lg_7a, lg_liq_menu(lg_7k), lg_7d, lg_7k > 2.5 ? 1.0 : 0.0), lg_7g, km, group, single);
+    if (lg_8w > 0.0) lg_liq_accum(lg_liq_box(p, lg_8x, lg_8y, lg_8w, lg_8h, lg_8r, lg_8a, lg_liq_menu(lg_8k), lg_8d, lg_8k > 2.5 ? 1.0 : 0.0), lg_8g, km, group, single);
+    if (lg_9w > 0.0) lg_liq_accum(lg_liq_box(p, lg_9x, lg_9y, lg_9w, lg_9h, lg_9r, lg_9a, lg_liq_menu(lg_9k), lg_9d, lg_9k > 2.5 ? 1.0 : 0.0), lg_9g, km, group, single);
+    if (lg_10w > 0.0) lg_liq_accum(lg_liq_box(p, lg_10x, lg_10y, lg_10w, lg_10h, lg_10r, lg_10a, lg_liq_menu(lg_10k), lg_10d, lg_10k > 2.5 ? 1.0 : 0.0), lg_10g, km, group, single);
+    if (lg_11w > 0.0) lg_liq_accum(lg_liq_box(p, lg_11x, lg_11y, lg_11w, lg_11h, lg_11r, lg_11a, lg_liq_menu(lg_11k), lg_11d, lg_11k > 2.5 ? 1.0 : 0.0), lg_11g, km, group, single);
+    if (lg_12w > 0.0) lg_liq_accum(lg_liq_box(p, lg_12x, lg_12y, lg_12w, lg_12h, lg_12r, lg_12a, lg_liq_menu(lg_12k), lg_12d, lg_12k > 2.5 ? 1.0 : 0.0), lg_12g, km, group, single);
+    if (lg_13w > 0.0) lg_liq_accum(lg_liq_box(p, lg_13x, lg_13y, lg_13w, lg_13h, lg_13r, lg_13a, lg_liq_menu(lg_13k), lg_13d, lg_13k > 2.5 ? 1.0 : 0.0), lg_13g, km, group, single);
+    if (lg_14w > 0.0) lg_liq_accum(lg_liq_box(p, lg_14x, lg_14y, lg_14w, lg_14h, lg_14r, lg_14a, lg_liq_menu(lg_14k), lg_14d, lg_14k > 2.5 ? 1.0 : 0.0), lg_14g, km, group, single);
+    if (lg_15w > 0.0) lg_liq_accum(lg_liq_box(p, lg_15x, lg_15y, lg_15w, lg_15h, lg_15r, lg_15a, lg_liq_menu(lg_15k), lg_15d, lg_15k > 2.5 ? 1.0 : 0.0), lg_15g, km, group, single);
     return group.distance_px < single.distance_px ? group : single;
 }
 
@@ -897,6 +940,27 @@ vec3 lg_in(vec3 v, float wn) {
 vec3 lg_out(vec3 v, float wn) {
     vec3 lin = pow(max(v, vec3(0.0)), vec3(2.4)) * wn;
     return vec3(lg_pq_code(lin.r), lg_pq_code(lin.g), lg_pq_code(lin.b));
+}
+
+// 2026-12-27: 统计页专用轻模糊（对应 backdrop-filter blur(2.5px)≈0.09f，sigma = lg_sp_blur 像素）。
+// 5×5 高斯 tap，在输出编码空间取样后（PQ 时先换到工作空间）平均，避免 270 行 LGC 的整块重模糊。
+vec3 lg_sp_blur_sample(vec2 q0, bool pq, float wn, float blur_px) {
+    float sigma = max(blur_px, 0.0);
+    if (sigma < 0.05) {
+        vec3 s = HOOKED_tex(q0).rgb;
+        return pq ? lg_in(s, wn) : s;
+    }
+    vec3 sum = vec3(0.0);
+    for (int j = -2; j <= 2; j++) {
+        for (int i = -2; i <= 2; i++) {
+            float w = exp(-0.5 * (float(i * i) + float(j * j)));
+            vec2 q = clamp(q0 + vec2(float(i), float(j)) * sigma * HOOKED_pt, vec2(0.0), vec2(1.0));
+            vec3 s = HOOKED_tex(q).rgb;
+            if (pq) s = lg_in(s, wn);
+            sum += s * w;
+        }
+    }
+    return sum * (1.0 / 6.1692);
 }
 
 // 2026-12-26 liquid 风格的合成，移植自 MajorVon/mpv-liquid-glass（src/scripts/liquid_glass/glass/
@@ -968,30 +1032,40 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
     // 原版 Liquid 的底色：原图与 270 行模糊层（本项目的 LGC）按 lg_blur 混合，画面仍然清楚
     vec2 face = p + surface.body_ray * (smoothstep(0.0, 1.25, t_raw) * alpha * lg_lens * lg_refract);
     vec2 q0 = clamp((face + bend_v) / HOOKED_size, vec2(0.0), vec2(1.0));
+    float sp = clamp(surface.stats, 0.0, 1.0);
     vec3 g;
-    float tap_blend = smoothstep(0.15 * u, 1.60 * u, bend_len);
-    if (lg_lens > 0.0 && tap_blend > 0.001) {
-        vec2 tang = vec2(n.y, -n.x) * (bend_len * tap_blend);
-        float rs = (0.04 + 0.07 * (1.0 - t)) * tap_blend;
-        const float lat[5] = float[5](-0.36, 0.18, 0.0, -0.18, 0.36);
-        const float wts[5] = float[5](0.14, 0.22, 0.28, 0.22, 0.14);
-        float d_off = 0.18 * lg_disp * tap_blend;
-        g = vec3(0.0);
-        for (int i = 0; i < 5; i++) {
-            float rad = 1.0 + float(i - 2) * rs;
-            vec2 step_v = bend_v * rad + tang * lat[i];
-            vec2 qc = clamp((face + step_v) / HOOKED_size, vec2(0.0), vec2(1.0));
-            vec2 qr = clamp((face + step_v * (1.0 - d_off)) / HOOKED_size, vec2(0.0), vec2(1.0));
-            vec2 qb = clamp((face + step_v * (1.0 + d_off)) / HOOKED_size, vec2(0.0), vec2(1.0));
-            vec3 sh = HOOKED_tex(qc).rgb, sr = HOOKED_tex(qr).rgb, sb = HOOKED_tex(qb).rgb;
-            g += wts[i] * vec3(mix(sr.r, LGC_tex(qr).r, 0.75 * lg_blur), mix(sh.g, LGC_tex(qc).g, 0.75 * lg_blur),
-                mix(sb.b, LGC_tex(qb).b, 0.75 * lg_blur));
-        }
-        if (pq) g = lg_in(g, wn);
+    vec3 g_blur = vec3(0.0);
+    if (sp > 0.001)
+        g_blur = lg_sp_blur_sample(q0, pq, wn, lg_sp_blur);
+    if (sp > 0.999) {
+        // 统计页：轻模糊（2.5px≈0.09f）代替 270 行重模糊层，背景细节仍可辨认
+        g = g_blur;
     } else {
-        vec3 sh = HOOKED_tex(q0).rgb, bl = LGC_tex(q0).rgb;
-        g = mix(sh, bl, 0.75 * lg_blur);
-        if (pq) g = lg_in(g, wn);
+        float tap_blend = smoothstep(0.15 * u, 1.60 * u, bend_len);
+        if (lg_lens > 0.0 && tap_blend > 0.001) {
+            vec2 tang = vec2(n.y, -n.x) * (bend_len * tap_blend);
+            float rs = (0.04 + 0.07 * (1.0 - t)) * tap_blend;
+            const float lat[5] = float[5](-0.36, 0.18, 0.0, -0.18, 0.36);
+            const float wts[5] = float[5](0.14, 0.22, 0.28, 0.22, 0.14);
+            float d_off = 0.18 * lg_disp * tap_blend;
+            g = vec3(0.0);
+            for (int i = 0; i < 5; i++) {
+                float rad = 1.0 + float(i - 2) * rs;
+                vec2 step_v = bend_v * rad + tang * lat[i];
+                vec2 qc = clamp((face + step_v) / HOOKED_size, vec2(0.0), vec2(1.0));
+                vec2 qr = clamp((face + step_v * (1.0 - d_off)) / HOOKED_size, vec2(0.0), vec2(1.0));
+                vec2 qb = clamp((face + step_v * (1.0 + d_off)) / HOOKED_size, vec2(0.0), vec2(1.0));
+                vec3 sh = HOOKED_tex(qc).rgb, sr = HOOKED_tex(qr).rgb, sb = HOOKED_tex(qb).rgb;
+                g += wts[i] * vec3(mix(sr.r, LGC_tex(qr).r, 0.75 * lg_blur), mix(sh.g, LGC_tex(qc).g, 0.75 * lg_blur),
+                    mix(sb.b, LGC_tex(qb).b, 0.75 * lg_blur));
+            }
+            if (pq) g = lg_in(g, wn);
+        } else {
+            vec3 sh = HOOKED_tex(q0).rgb, bl = LGC_tex(q0).rgb;
+            g = mix(sh, bl, 0.75 * lg_blur);
+            if (pq) g = lg_in(g, wn);
+        }
+        if (sp > 0.001) g = mix(g, g_blur, sp);
     }
 
     // 周围画面的亮度（从模糊层量，环境光）
@@ -1003,9 +1077,10 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
                    + LGC_tex(clamp(q0 - vec2(0.0, o.y), vec2(0.0), vec2(1.0))).rgb) / 5.0;
     if (pq) surround = lg_in(surround, wn);
 
-    // 鲜艳度：参考项目「液态」主题运行时下发的 vib 是 1.00（clear / regular 都是），不额外加饱和
+    // 鲜艳度：参考项目「液态」主题运行时下发的 vib 是 1.00（clear / regular 都是），不额外加饱和；
+    // 统计页专用底板改用 lg_sp_sat（默认 1.2，对应预览 saturate(1.2)）。
     float l = dot(g, luma);
-    g = clamp(mix(vec3(l), g, lg_vib), 0.0, 1.0);
+    g = clamp(mix(vec3(l), g, mix(lg_vib, lg_sp_sat, sp)), 0.0, 1.0);
 
     // Liquid 模式不加暗色罩层，只保留一点晶体般的提亮
     float under = dot(surround, luma);
@@ -1027,6 +1102,18 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
         float drive = clamp(max(mix(acc.r, acc.g, 0.55), acc.r * 1.15), 0.0, 1.0);
         dim_amt = smoothstep(0.08, 0.85, drive);
         g *= 1.0 - 0.38 * dim_amt;
+    }
+
+    // 2026-12-27: 统计页白色竖向渐变（.16 → .04@45% → .12，对应预览 ::before/背景叠层），
+    // 只对统计页 rect（lg_Nk = 3）生效；菜单 / 标题栏 / 按钮 sp = 0，像素不变。
+    if (sp > 0.001 && lg_sp_h > 0.0001) {
+        float gt = clamp((p.y / HOOKED_size.y - lg_sp_y) / lg_sp_h, 0.0, 1.0);
+        float ga;
+        if (gt < lg_sp_midpos)
+            ga = mix(lg_sp_top, lg_sp_mid, gt / max(lg_sp_midpos, 1e-4));
+        else
+            ga = mix(lg_sp_mid, lg_sp_bot, (gt - lg_sp_midpos) / max(1.0 - lg_sp_midpos, 1e-4));
+        g = mix(g, vec3(1.0), clamp(ga, 0.0, 1.0) * sp * alpha);
     }
 
     // 从斜面外侧多取一圈画面：Fresnel 反光和环境眩光从这里过渡到透明中心

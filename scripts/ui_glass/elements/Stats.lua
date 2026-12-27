@@ -14,7 +14,9 @@
 --     异常 #ff9f43（ASS 颜色为 BGR 顺序）；
 --   · 底板走 lib/glass 的 Glass.plate：经典风格在模糊底板上叠深色暗罩（ui_glass 经典着色器会提亮/增艳
 --     背景，这里用 0.55 的 OSD 暗罩，最终亮度约为背景的 0.62 倍，与预览 rgba(22,24,30,.42) 的观感一致）；
---     液态风格不叠暗色填充，保留着色器折射 / 亮边 / 透明白色高光；
+--     液态风格不叠暗色填充，保留着色器折射 / 亮边 / 透明白色高光；统计页底板另按
+--     script-opts/stats.conf 的 stats_panel_* 参数走独立材质（轻模糊≈0.09f + saturate 1.2 +
+--     白色竖向渐变 .16→.04@45%→.12），只作用于统计页 rect，其它底板参数不变；
 --   · 面板内容超高时整页滚动（预览 .stats 的 overflow:auto 行为）；值过长按宽度换行。
 --
 -- scripts/stats.lua 只负责采集 mpv 属性与按键并把 rows 发过来；本文件只负责显示。
@@ -522,6 +524,20 @@ function Stats:render()
 		-- 经典着色器本身会把背景提亮/增艳，0.55 暗罩叠加后整体亮度约为背景的 0.62 倍，
 		-- 与预览 .stats.classic 的 rgba(22,24,30,.42) + backdrop-filter 观感一致。
 		glass_opts.veil_alpha = 0.55
+	else
+		-- 2026-12-27: 仅统计页（液态风格）启用的独立底板参数，来自 script-opts/stats.conf
+		-- （经 scripts/stats.lua 随 payload 传入）；stats_panel_effects=no 时不传，回到普通菜单面板。
+		local sp = self.data and self.data.stats_panel
+		if type(sp) == 'table' and sp.enabled ~= false then
+			glass_opts.stats_panel = {
+				blur_px = math.max(0, tonumber(sp.blur_em) or 0.09) * L.f,
+				saturate = tonumber(sp.saturate) or 1.2,
+				top = tonumber(sp.white_top) or 0.16,
+				mid = tonumber(sp.white_mid) or 0.04,
+				bottom = tonumber(sp.white_bottom) or 0.12,
+				mid_pos = tonumber(sp.white_mid_pos) or 0.45,
+			}
+		end
 	end
 	Glass.plate(ass, x1, y1, x2, y2, 1, glass_opts)
 

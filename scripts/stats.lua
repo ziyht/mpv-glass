@@ -125,6 +125,15 @@ local o = {
     panel_opacity = 0.85,
     panel_border_opacity = 0.16,
     label_column_max_ratio = 0.32,
+    -- 统计页液态底板（仅统计页，2026-12-27）：参考预览 backdrop-filter blur(2.5px)≈0.09f +
+    -- saturate(1.2) + 白色竖向渐变 .16 → .04@45% → .12。设为 no 可一行回退到普通菜单底板。
+    stats_panel_effects = true,
+    stats_panel_blur = 0.09,
+    stats_panel_saturate = 1.2,
+    stats_panel_white_top = 0.16,
+    stats_panel_white_mid = 0.04,
+    stats_panel_white_mid_pos = 0.45,
+    stats_panel_white_bottom = 0.12,
 }
 
 require "mp.options".read_options(o)
@@ -936,6 +945,17 @@ local stats_shown = false
 local function send_stats_update(payload)
     if type(payload) == "table" and payload.font_size_tiers == nil then
         payload.font_size_tiers = o.font_size_tiers
+    end
+    if type(payload) == "table" and payload.stats_panel == nil then
+        payload.stats_panel = {
+            enabled = o.stats_panel_effects == true,
+            blur_em = tonumber(o.stats_panel_blur) or 0.09,
+            saturate = tonumber(o.stats_panel_saturate) or 1.2,
+            white_top = tonumber(o.stats_panel_white_top) or 0.16,
+            white_mid = tonumber(o.stats_panel_white_mid) or 0.04,
+            white_mid_pos = tonumber(o.stats_panel_white_mid_pos) or 0.45,
+            white_bottom = tonumber(o.stats_panel_white_bottom) or 0.12,
+        }
     end
     local json = utils.format_json(payload)
     if not json then return end

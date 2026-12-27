@@ -224,8 +224,22 @@ function Glass.flush()
 		raw[p .. 'r'] = r[7] / H / vh
 		raw[p .. 'a'] = math.max(0, math.min(1, r[5]))
 		-- k：0 / 1 = 顶栏小底板（深色 / 奶灰），2 = 菜单这类整块面板 / 指定按面板材质画的小底板
-		--   （深色、不做上下渐变、多透出画面，见着色器）
-		raw[p .. 'k'] = (r[10] or (not r[8] and not r[6])) and 2 or (r[6] and 1 or 0)
+		--   （深色、不做上下渐变、多透出画面，见着色器），3 = 统计页专用底板（仅液态风格：
+		--   轻模糊 + saturate + 白色竖向渐变，见 r[12] 与 lg_sp_* 参数）
+		if r[12] then
+			raw[p .. 'k'] = 3
+			local sp = r[12]
+			raw['lg_sp_blur'] = sp.blur_px or 0
+			raw['lg_sp_sat'] = sp.saturate or 1.2
+			raw['lg_sp_top'] = sp.top or 0.16
+			raw['lg_sp_mid'] = sp.mid or 0.04
+			raw['lg_sp_bot'] = sp.bottom or 0.12
+			raw['lg_sp_midpos'] = sp.mid_pos or 0.45
+			raw['lg_sp_y'] = fy(r[2])
+			raw['lg_sp_h'] = fy(r[2] + r[4]) - fy(r[2])
+		else
+			raw[p .. 'k'] = (r[10] or (not r[8] and not r[6])) and 2 or (r[6] and 1 or 0)
+		end
 		raw[p .. 'g'] = r[8] and 1 or 0 -- 相邻底板融合候选（顶栏小底板）
 		-- 2026-12-26: 被压暗的上一级菜单（只在液态风格用着色器按比例压暗玻璃合成结果；其余底板 0）
 		raw[p .. 'd'] = math.max(0, math.min(1, r[11] or 0))
@@ -331,13 +345,13 @@ end
 
 -- 这块底板能不能交给着色器（槽位没满）；band = true 是标题栏那种顶部小底板（参与定横带和布局倍率），
 -- 否则是菜单这类面板（进窗口包围盒）。radius = 圆角半径（像素）
-local function register(ax, ay, bx, by, visibility, band, milky, radius, owner, panel, dim)
+local function register(ax, ay, bx, by, visibility, band, milky, radius, owner, panel, dim, stats_panel)
 	local w, h = bx - ax, by - ay
 	local rects = g.rects
 	if #rects >= Glass.SLOTS then return false end
-	-- {x, y, w, h, 不透明度, 奶灰材质, 圆角像素, 顶栏区, 所属元素, 按面板材质画, 压暗比例}
+	-- {x, y, w, h, 不透明度, 奶灰材质, 圆角像素, 顶栏区, 所属元素, 按面板材质画, 压暗比例, 统计页专用底板参数}
 	rects[#rects + 1] = {ax, ay, w, h, math.max(0, math.min(1, visibility)), milky and true or false,
-		math.min(radius, w / 2, h / 2), band or nil, owner, panel or nil, dim or nil}
+		math.min(radius, w / 2, h / 2), band or nil, owner, panel or nil, dim or nil, stats_panel or nil}
 	return true
 end
 
@@ -561,7 +575,7 @@ function Glass.plate(ass, ax, ay, bx, by, visibility, o)
 	local w, h = bx - ax, by - ay
 	if visibility <= 0 or w <= 0 or h <= 0 then return false end
 	local real = Glass.available() and register(ax, ay, bx, by, visibility, o.band == true, o.material == 'milky',
-		o.radius or (o.corner or 0.5) * h, o.owner, o.panel == true, o.dim)
+		o.radius or (o.corner or 0.5) * h, o.owner, o.panel == true, o.dim, o.stats_panel)
 	if real and o.owner then
 		local owners = g.owners
 		if not itable_index_of(owners, o.owner) then owners[#owners + 1] = o.owner end
