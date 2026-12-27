@@ -593,11 +593,26 @@ local SUB_PROPS = {'sub-font', 'sub-font-size', 'sub-bold', 'sub-italic', 'sub-c
 	'sub-scale-with-window', 'sub-ass-scale-with-window', 'sub-ass-override'}
 for _, p in ipairs(SUB_PROPS) do SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = p end
 local SUB_CONF_ASS_OVERRIDE = mp.get_property('options/sub-ass-override') or 'scale'
+local SUB_CONF_ASS_OVERRIDES = mp.get_property('sub-ass-style-overrides') or ''
+-- 关闭「使用字幕自带样式」（sub-ass-override=force）时，mpv.conf 里静态的 sub-ass-style-overrides 仍会压住菜单设置的字体、颜色等
+--   （本配置的 override=scale 下它同样生效，是用户平时看 ASS 的样子）。所以关闭时把它改成去掉样式字段后的内容：菜单管得着的字段
+--   不要，其余（对齐、边距等）保留；重新打开时原样恢复
+local ASS_STYLE_FIELDS = {FontName = 1, Fontsize = 1, PrimaryColour = 1, SecondaryColour = 1, OutlineColour = 1, BackColour = 1,
+	Bold = 1, Italic = 1, Outline = 1, Shadow = 1, Blur = 1}
+local function ass_style_overrides(strip)
+	if not strip then return SUB_CONF_ASS_OVERRIDES end
+	local kept = {}
+	for field in (mp.get_property('sub-ass-style-overrides') or ''):gmatch('[^,]+') do
+		if not ASS_STYLE_FIELDS[field:match('^%s*(%w+)%s*=')] then kept[#kept + 1] = field end
+	end
+	return table.concat(kept, ',')
+end
 local function apply_sub_settings()
 	for _, p in ipairs(SUB_PROPS) do
 		local v = ui_state[p]
 		if v then mp.set_property(p, v) end
 	end
+	if mp.get_property('sub-ass-override') == 'force' then mp.set_property('sub-ass-style-overrides', ass_style_overrides(true)) end
 end
 apply_sub_settings()
 local function fmt_num(v)
@@ -796,7 +811,10 @@ end
 --   实测：sub-blur 调大后描边和阴影一起变虚，阴影成为从文字向外逐渐淡出的晕影。
 local function sub_pairs(key, value)
 	if key == 'scale-with-window' then return {'sub-scale-with-window', value, 'sub-ass-scale-with-window', value} end
-	if key == 'ass-override' then return {'sub-ass-override', value == 'on' and SUB_CONF_ASS_OVERRIDE or 'force'} end
+	if key == 'ass-override' then -- 见 ass_style_overrides
+		local on = value == 'on'
+		return {'sub-ass-override', on and SUB_CONF_ASS_OVERRIDE or 'force', 'sub-ass-style-overrides', ass_style_overrides(not on)}
+	end
 	if key == 'soft-shadow' then
 		if value == 'no' then return {'sub-blur', '0'} end
 		value = '4'
@@ -830,7 +848,10 @@ local function set_sub_prop(key, value, preview)
 	if preview then
 		for i = 1, #kv, 2 do preview_saved[kv[i]] = preview_saved[kv[i]] or mp.get_property_native(kv[i]) end
 	else
-		for i = 1, #kv, 2 do if key ~= 'ass-override' or value ~= 'on' then ui_state[kv[i]] = kv[i + 1] end end
+		-- sub-ass-style-overrides 跟着「使用字幕自带样式」现算，不存
+		for i = 1, #kv, 2 do
+			if kv[i] ~= 'sub-ass-style-overrides' and (key ~= 'ass-override' or value ~= 'on') then ui_state[kv[i]] = kv[i + 1] end
+		end
 		save_ui_state()
 		schedule_menu_refresh()
 	end
