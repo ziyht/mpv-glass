@@ -639,7 +639,7 @@ local SUB_COLORS = {
 local SUB_NUM = {
 	['sub-font-size'] = {tiers = {16, 20, 24, 28, 32, 36, 38, 40, 44, 48, 52, 56, 64, 72, 80, 96}, step = 2, min = 1, max = 9000},
 	['sub-border-size'] = {tiers = {0, 1, 2, 3, 4, 5, 6, 8}, step = 1, min = 0, max = 100},
-	['sub-shadow-offset'] = {tiers = {0, 1, 2, 3, 4, 5, 6, 8}, step = 1, min = -20, max = 100},
+	['sub-shadow-offset'] = {tiers = {0, 1, 2, 3, 4, 5, 6, 8}, step = 1, min = -20, max = 100, note = '柔和晕影取 0'},
 	['sub-blur'] = {tiers = {0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 10}, step = 0.5, min = 0, max = 20},
 	['sub-pos'] = {tiers = {100, 95, 90, 85, 80, 75, 70, 60, 50, 25, 0}, step = 2, min = 0, max = 150, suffix = '%', note = '纯文本'},
 }
@@ -706,6 +706,7 @@ local function yes_no(key, cur)
 end
 function get_subtitle_menu_items()
 	local delay = tonumber(mp.get_property('sub-delay')) or 0
+	local blur = tonumber(mp.get_property('sub-blur')) or 0
 	local st, sa = mp.get_property_bool('sub-scale-with-window'), mp.get_property_bool('sub-ass-scale-with-window')
 	local scale_hint = st and sa and '开' or (not st and not sa and '关')
 		or ('文本' .. (st and '开' or '关') .. ' / ASS' .. (sa and '开' or '关'))
@@ -714,6 +715,11 @@ function get_subtitle_menu_items()
 	local style_footnote = '纯文本字幕（SRT 等）：字体、字号、粗斜体、颜色、描边、阴影设置全部生效。'
 		.. 'ASS 字幕：开启「使用字幕自带样式」时保持原有样式，关闭后上述设置才对 ASS 字幕生效。'
 		.. '悬停或移到候选值上即预览，移开恢复，点击才保存。'
+	local soft = { -- 柔和阴影开关（见 sub_pairs）
+		title = '柔和阴影', hint = blur > 0 and '开 · 模糊 ' .. fmt_num(blur) or '关 · 硬边', items = {
+			set_item('开', 'soft-shadow', 'yes', blur > 0, '模糊 4、距离 0、半透明黑：边缘逐渐淡出，像菜单文字那样'),
+			set_item('关', 'soft-shadow', 'no', blur == 0, '不模糊；用「阴影距离」「阴影颜色」调硬边阴影'),
+		}}
 	return {
 		{title = '选择字幕', hint = '轨道 / 外挂 / 在线', icon = 'chevron_right', value = 'script-binding ui_glass/subtitles'},
 		{title = '字幕延迟', hint = delay == 0 and '0 秒' or ((delay > 0 and '+' or '') .. fmt_num(delay) .. ' 秒'),
@@ -732,6 +738,7 @@ function get_subtitle_menu_items()
 			color_item('sub-color', '文字颜色'),
 		}},
 		{title = '描边与阴影', hint = '纯文本 · ASS需关自带样式', footnote = style_footnote, items = {
+			soft,
 			num_item('sub-border-size', '描边粗细'),
 			color_item('sub-border-color', '描边颜色'),
 			num_item('sub-shadow-offset', '阴影距离'),
@@ -764,10 +771,22 @@ local function schedule_menu_refresh()
 		if menu then menu:update({type = 'menu', items = get_menu_items(), search_submenus = true}) end
 	end)
 end
--- 复合项展开成的属性；ass-override 的「开」= 回到 mpv.conf 里的设定值（不写入 state）
-local SUB_ALIAS = {['scale-with-window'] = {'sub-scale-with-window', 'sub-ass-scale-with-window'}}
-local function sub_props(key, value) return SUB_ALIAS[key] or {key} end
-local function sub_state_value(key, value) return key == 'ass-override' and value == 'on' and nil or value end
+-- 柔和阴影开关 = 一组标定好的值：模糊 4、距离 0、半透明黑（关 = 只取消模糊）；阴影模糊的各档位（sub-blur）则保留用户设的距离和颜色，
+--   仅在阴影还完全透明时（本配置的默认）附带「距离 0 + 半透明黑」，否则只有模糊、看不到阴影。
+--   实测：sub-blur 调大后描边和阴影一起变虚，阴影成为从文字向外逐渐淡出的晕影。
+local function sub_pairs(key, value)
+	if key == 'scale-with-window' then return {'sub-scale-with-window', value, 'sub-ass-scale-with-window', value} end
+	if key == 'ass-override' then return {'sub-ass-override', value == 'on' and SUB_CONF_ASS_OVERRIDE or 'force'} end
+	if key == 'soft-shadow' then
+		if value == 'no' then return {'sub-blur', '0'} end
+		value = '4'
+	end
+	if (key == 'sub-blur' or key == 'soft-shadow') and tonumber(value) > 0
+		and (key == 'soft-shadow' or mp.get_property('sub-shadow-color'):sub(1, 3) == '#00') then
+		return {'sub-blur', value, 'sub-shadow-offset', '0', 'sub-shadow-color', '#90000000'}
+	end
+	return {key, value}
+end
 local preview_saved, preview_track = {}, nil -- 悬停预览期间记下的原值；preview_track = 临时示例字幕的轨道号
 local function sub_preview_restore()
 	local track, saved = preview_track, preview_saved
@@ -786,17 +805,16 @@ local function sub_preview_sample()
 	end
 end
 local function set_sub_prop(key, value, preview)
-	local props = sub_props(key, value)
+	if not preview then sub_preview_restore() end -- 点击确认：先撤掉悬停时套上的临时值，再正式设置
+	local kv = sub_pairs(key, value) -- 撤掉预览之后再算：复合项按当时的属性值决定要不要附带其它属性
 	if preview then
-		for _, p in ipairs(props) do preview_saved[p] = preview_saved[p] or mp.get_property_native(p) end
+		for i = 1, #kv, 2 do preview_saved[kv[i]] = preview_saved[kv[i]] or mp.get_property_native(kv[i]) end
 	else
-		sub_preview_restore() -- 点击确认：先撤掉悬停时套上的临时值，再正式设置
-		for _, p in ipairs(props) do ui_state[p] = sub_state_value(key, value) end
+		for i = 1, #kv, 2 do if key ~= 'ass-override' or value ~= 'on' then ui_state[kv[i]] = kv[i + 1] end end
 		save_ui_state()
 		schedule_menu_refresh()
 	end
-	value = sub_state_value(key, value) or SUB_CONF_ASS_OVERRIDE
-	for _, p in ipairs(props) do mp.set_property(p, value) end
+	for i = 1, #kv, 2 do mp.set_property(kv[i], kv[i + 1]) end
 	if preview then sub_preview_sample() end
 end
 mp.register_script_message('subtitle-menu', function(action, key, value)
