@@ -586,8 +586,9 @@ mp.register_script_message('set-glass-style', set_glass_style)
 mp.register_script_message('set-glass-auto-dim', set_glass_auto_dim)
 apply_glass_settings()
 
--- 2026-12-27: 字幕菜单（右键主菜单「字幕」子菜单）；轨道/外挂/下载仍复用 ui_glass/subtitles，样式项写 ui_glass.state 并在 file-loaded 后重套
-local SUB_PROPS = {'sub-delay', 'sub-font', 'sub-font-size', 'sub-bold', 'sub-italic', 'sub-color',
+-- 样式项写 ui_glass.state 并在 file-loaded 后重套。sub-delay 不在其中：延迟是每个文件各自的校正量，只作用于当前文件
+--   （与 mpv 方向键调整一致，按文件的记忆交给 watch-later），不保存、文件加载后也不重套
+local SUB_PROPS = {'sub-font', 'sub-font-size', 'sub-bold', 'sub-italic', 'sub-color',
 	'sub-border-size', 'sub-border-color', 'sub-shadow-offset', 'sub-shadow-color', 'sub-blur', 'sub-pos',
 	'sub-scale-with-window', 'sub-ass-scale-with-window', 'sub-ass-override'}
 for _, p in ipairs(SUB_PROPS) do SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = p end
@@ -723,7 +724,7 @@ function get_subtitle_menu_items()
 	return {
 		{title = '选择字幕', hint = '轨道 / 外挂 / 在线', icon = 'chevron_right', value = 'script-binding ui_glass/subtitles'},
 		{title = '字幕延迟', hint = delay == 0 and '0 秒' or ((delay > 0 and '+' or '') .. fmt_num(delay) .. ' 秒'),
-			footnote = '字幕时间偏移（sub-delay），步进 0.5 秒；重置为 0。', items = {
+			footnote = '字幕时间偏移（sub-delay），步进 0.5 秒；重置为 0。只作用于当前文件，不保存。', items = {
 				step_item('−0.5 秒', 'sub-delay', -0.5),
 				step_item('+0.5 秒', 'sub-delay', 0.5),
 				set_item('重置', 'sub-delay', '0'),
