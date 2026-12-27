@@ -728,6 +728,7 @@ local function font_item(title)
 	for _, name in ipairs(get_font_list()) do
 		if name ~= cur then items[#items + 1] = set_item(name, 'sub-font', name, false) end
 	end
+	for _, item in ipairs(items) do item.font = item.title:gsub('[{}\\]', '') end -- 每个字体名用它自己的字体显示
 	if #items == (cur ~= '' and 1 or 0) then
 		items[#items + 1] = {title = '未取到系统字体列表', value = 'ignore', muted = true, selectable = false, italic = true}
 	end
