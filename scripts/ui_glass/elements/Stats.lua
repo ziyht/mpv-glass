@@ -1,8 +1,10 @@
 -- 统计页内容显示（2026-12-27，分支 stats-display）
 --
 -- 外观按定稿预览 stats-preview-3col-a7.html / 参考图严格实现：
+--   · 只有一个统计页（i / Shift+i）：全量信息、短项合并、超高时可滚动；
+--     标题用 payload.title（「统计信息」），内容溢出时用 payload.scroll_title（「统计信息 (UP/DOWN 滚动)」）；
 --   · 字号 f = script-opts/stats.conf 的 font_size_tiers（CSS px；默认 1080 档 30px、2160/2820 档 32px），
---     行高 1.62f，组间额外 0.75f；1080 档默认页若因 19 行超高会自动微缩字号（倍数全部不变）保证一屏完整显示；
+--     行高 1.62f，组间额外 0.75f；内容超高时滚动，不再微缩字号；
 --   · 标题与第一行之间 0.55f；列间距 1.1f；上/左边距 0.56f；内边距左右 1.24f、上下 0.76f；
 --   · 圆角 0.58f；底板贴合内容宽度，最大 97.8% 宽、最大 100%-2×0.56f 高；
 --   · 字体 PingFang SC：正文 Regular(400)，分类 Medium(500)，标题与当前刷新率 Semibold(600)；
@@ -286,6 +288,7 @@ function Stats:init()
 	self.scroll_y = 0
 	self.layout = nil
 	self.layout_dirty = true
+	self._scroll_title_active = false
 end
 
 function Stats:get_visibility() return self.enabled and 1 or 0 end
@@ -293,6 +296,7 @@ function Stats:get_visibility() return self.enabled and 1 or 0 end
 function Stats:on_display()
 	self.layout = nil
 	self.layout_dirty = true
+	self._scroll_title_active = false
 	request_render()
 end
 
@@ -304,6 +308,7 @@ function Stats:update_data(data)
 		self.page_id = page_id
 		self.scroll_y = 0
 	end
+	self._scroll_title_active = false
 	self.data = data
 	self.layout_dirty = true
 	request_render()
@@ -336,10 +341,6 @@ function Stats:ensure_layout()
 	end
 	local f = tiered.size(display.height or 1080, tier_spec)
 	if not f or f <= 0 then f = 30 end
-	if self._fit_f then
-		f = self._fit_f
-		self._fit_f = nil
-	end
 	if f < 8 then f = 8 end
 	local ass_size = f * ASS_FONT_SCALE
 	local line_h = LINE_HEIGHT_EM * f
@@ -367,7 +368,9 @@ function Stats:ensure_layout()
 	local max_h = math.max(1, area_h - 2 * margin)
 
 	local rows = self.data.rows or {}
-	local title = tostring(self.data.title or '')
+	local base_title = tostring(self.data.title or '')
+	local scroll_title = tostring(self.data.scroll_title or '')
+	local title = (self._scroll_title_active and scroll_title ~= '') and scroll_title or base_title
 
 	-- 第一遍：tokenize，测量三列内容宽度
 	local row_specs = {}
@@ -454,18 +457,13 @@ function Stats:ensure_layout()
 		content_h = pad_y + title_h + pad_y
 	end
 	local panel_h = math.min(max_h, content_h)
-	-- 默认页（合并页）在 1080 及以上档位必须一屏完整显示：若按配置字号仍超出可用高度，
-	-- 仅对默认页按比例收一点字号（所有间距/底板仍是同一组 f 的倍数；1080 档约 30→28.5，差 <0.05f）。
-	if self.data.mode == 'merged' and (display.height or 0) >= 1080 and content_h > panel_h and f > 8 then
-		local denom = content_h / f + 2 * MARGIN_EM
-		local f2 = area_h / denom - 0.05
-		if f2 < f - 0.01 and f2 >= 8 then
-			self._fit_f = math.floor(f2 * 100) / 100
-			self.layout = nil
-			return self:ensure_layout()
-		end
-	end
 	local max_scroll = math.max(0, content_h - panel_h)
+	-- 内容超出可用高度时标题改用“统计信息 (UP/DOWN 滚动)”（按该标题重新排一次版）。
+	if max_scroll > 0 and scroll_title ~= '' and not self._scroll_title_active then
+		self._scroll_title_active = true
+		self.layout = nil
+		return self:ensure_layout()
+	end
 	if self.scroll_y > max_scroll then self.scroll_y = max_scroll end
 	if self.scroll_y < 0 then self.scroll_y = 0 end
 

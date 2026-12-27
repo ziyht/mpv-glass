@@ -12,15 +12,15 @@
 --      把整理好的三列（分类 / 项 / 值）分组通过 script-message 发给 ui_glass，
 --      由 scripts/ui_glass/elements/Stats.lua 用菜单同款玻璃底板、字体、
 --      stats.conf 的 font_size_tiers 字号分档、光晕和行高画出来（经典 / 液态玻璃都跟随全局风格）。关闭时通知 ui_glass 移除元素。
---   2. 默认页（i，MERGED.default，19 行）与详细页（Shift+i，33 项）共用同一套合并规则：
---      同一分类里的相邻短项合并成一行（「值 · 标签 值」），合并后会在 1920 宽窗口下换行的长项单独成行。
---      默认页保持定稿预览的 19 行结构；详细页保留全部 33 项并合并短项、可上下滚动不省略。
+--   2. 只有一个统计页（i 或 Shift+i 打开同一页，再按关闭）：显示全部信息，同一分类里的
+--      相邻短项合并成一行（「值 · 标签 值」），合并后会在 1920 宽窗口下换行的长项单独成行；
+--      内容超出时用 UP/DOWN 滚动。标题为「统计信息」，可滚动时显示「统计信息 (UP/DOWN 滚动)」。
 --      数值全部实时读 mpv 属性。
 --   3. 中文标签；分类青色、文字白色带光晕；刷新率写作「120.042fps(23.976fps)」，
 --      当前刷新率（括号前）更亮青色并加粗；丢帧不为 0 等异常值橙色。
 --   4. 本机路径只显示文件名；滤镜只显示名字，不显示本机路径 / 参数。
---   5. 原有按键（i / Shift+i / ESC / 上下滚动 / 数字分页）、一次性显示 4 秒自动消失、
---      常驻详细页每秒刷新、快捷键筛选等保留。
+--   5. 原有按键（i / Shift+i / ESC / 上下滚动 / 数字分页）、每秒刷新、快捷键筛选等保留；
+--      数字键 2/3/4/5/0 打开扩展帧耗时 / 缓存统计 / 快捷键 / 轨道信息 / 内部性能页面不变。
 --
 -- 原有说明：
 -- Please consult the readme for information about usage and configuration:
@@ -234,7 +234,7 @@ local function add_single(rows, cat, label, value, warn)
     add_row(rows, cat, single_items(label, value, warn))
 end
 
--- 默认页 / 详细页共用的合并规则：同一分类里的相邻短项合并到一行（「· 标签 值」）；
+-- 统计页合并规则：同一分类里的相邻短项合并到一行（「· 标签 值」）；
 -- 只有合并后在 1920×1080 窗口下会超出值列宽度的长项才拆回单独成行。
 -- 估算按 em 计（CJK 1em，ASCII 约 0.55em）；1920 宽值列上限约 48em，留一点余量取 44em。
 local MERGE_MAX_EM = 44
@@ -379,18 +379,6 @@ local function bitrate_text(prop, track_path)
     return format("%.0f bps", n)
 end
 
-local function output_color_text(r)
-    if not r then return nil end
-    local parts = {}
-    if r["primaries"] and r["primaries"] ~= "" then parts[#parts + 1] = tostring(r["primaries"]) end
-    if r["gamma"] and r["gamma"] ~= "" then parts[#parts + 1] = tostring(r["gamma"]) end
-    if #parts == 0 and r["colormatrix"] and r["colormatrix"] ~= "" then
-        parts[#parts + 1] = tostring(r["colormatrix"])
-    end
-    if #parts == 0 then return nil end
-    return table.concat(parts, " / ")
-end
-
 local function crop_noop(w, h, r)
     return (r["crop-x"] or 0) == 0 and (r["crop-y"] or 0) == 0
         and r["crop-w"] == w and r["crop-h"] == h
@@ -416,14 +404,9 @@ local function get_target_params()
     return r, native
 end
 
-local function screen_text(r, detail)
+local function screen_text(r)
     if not r or r["w"] == nil or r["h"] == nil then return nil end
     local base = tostring(r["w"]) .. " x " .. tostring(r["h"])
-    if not detail then
-        local c = output_color_text(r)
-        if c then return base .. " · " .. c end
-        return base
-    end
     local extra = {}
     local ratio = r["sar"]
     if ratio == nil then ratio = r["aspect"] end
@@ -545,8 +528,7 @@ local function collect_display()
     }
     local target = get_target_params()
     if target then
-        d.screen_default = screen_text(target, false)
-        d.screen_detail = screen_text(target, true)
+        d.screen_detail = screen_text(target)
         d.target_pixel = target["pixelformat"]
         d.target_color = join_nonempty(" · ", target["colormatrix"], target["primaries"], target["gamma"])
         d.brightness_display, d.brightness_max = brightness_values(target)
@@ -562,11 +544,9 @@ local function collect_video()
     ro = ro or r
     local track = mp.get_property_native("current-tracks/video")
     local v = {
-        codec_short = codec_short_text(track),
         codec_long = codec_text(track),
         fps = frame_rate_text(),
         pixel = ro["hw-pixelformat"] or ro["pixelformat"] or r["hw-pixelformat"] or r["pixelformat"],
-        color_short = r["primaries"] or r["colormatrix"] or r["gamma"],
         color_long = join_nonempty(" · ", ro["colormatrix"], ro["primaries"], ro["gamma"]),
         bitrate = bitrate_text("video-bitrate", "current-tracks/video"),
         filters = filter_names("vf"),
@@ -577,7 +557,6 @@ local function collect_video()
     if r["w"] ~= nil and r["h"] ~= nil then
         v.res = tostring(r["w"]) .. " x " .. tostring(r["h"])
     end
-    if v.color_short then v.color_short = tostring(v.color_short) end
     if v.pixel then v.pixel = tostring(v.pixel) end
     return v
 end
@@ -590,7 +569,6 @@ local function collect_audio()
     ro = ro or r
     local track = mp.get_property_native("current-tracks/audio")
     local a = {
-        codec_short = codec_short_text(track),
         codec_long = codec_text(track),
         ao = osd("current-ao"),
         device = osd("audio-device"),
@@ -605,9 +583,7 @@ local function collect_audio()
     return a
 end
 
--- ── 默认页 / 详细页（合并短项；默认页结构照搬定稿预览的 MERGED.default） ─────
-
--- 以下分组函数由默认页和详细页共用，避免两套合并规则。
+-- ── 统计页（只有一个页面：全量信息 + 短项合并） ─────────────────────────────
 
 local function add_file_common_rows(rows, f)
     add_single(rows, "文件", "文件名", f.filename)
@@ -632,19 +608,16 @@ local function add_display_common_rows(rows, d)
     })
 end
 
-local function add_brightness_row(rows, d, max_label)
+local function add_brightness_row(rows, d)
     add_group(rows, "显示", {
         {"显示亮度", d.brightness_display},
-        {max_label, d.brightness_max},
+        {"最大亮度", d.brightness_max},
     })
 end
 
-local function add_video_rows(rows, v, detail)
-    local codec = detail and v.codec_long or v.codec_short
-    local pixel_label = detail and "像素格式" or "格式"
-    local color = detail and v.color_long or v.color_short
+local function add_video_rows(rows, v)
     add_group(rows, "视频", {
-        {"编码", codec},
+        {"编码", v.codec_long},
         {"硬解", v.hwdec},
     })
     add_group(rows, "视频", {
@@ -652,71 +625,32 @@ local function add_video_rows(rows, v, detail)
         {"帧率", v.fps},
     })
     add_group(rows, "视频", {
-        {pixel_label, v.pixel},
-        {"色彩", color},
+        {"像素格式", v.pixel},
+        {"色彩", v.color_long},
     })
-    if detail then
-        add_group(rows, "视频", {
-            {"码率", v.bitrate},
-            {"滤镜", v.filters},
-        })
-    else
-        add_single(rows, "视频", "码率", v.bitrate)
-        add_single(rows, "视频", "滤镜", v.filters)
-    end
+    add_group(rows, "视频", {
+        {"码率", v.bitrate},
+        {"滤镜", v.filters},
+    })
 end
 
-local function add_audio_rows(rows, a, detail)
-    if detail then
-        add_group(rows, "音频", {
-            {"编码", a.codec_long},
-            {"输出", a.ao},
-        })
-        add_group(rows, "音频", {
-            {"设备", a.device},
-            {"声道", a.channels},
-            {"格式", a.format},
-        })
-    else
-        add_single(rows, "音频", "编码", a.codec_short)
-        add_group(rows, "音频", {
-            {"设备", a.device},
-            {"声道", a.channels},
-        })
-    end
+local function add_audio_rows(rows, a)
+    add_group(rows, "音频", {
+        {"编码", a.codec_long},
+        {"输出", a.ao},
+    })
+    add_group(rows, "音频", {
+        {"设备", a.device},
+        {"声道", a.channels},
+        {"格式", a.format},
+    })
     add_group(rows, "音频", {
         {"采样率", a.samplerate},
         {"码率", a.bitrate},
     })
 end
 
-local function build_default_glass()
-    local rows = {}
-
-    -- 文件
-    add_file_common_rows(rows, collect_file())
-
-    -- 显示
-    local d = collect_display()
-    add_display_common_rows(rows, d)
-    for _, ft in ipairs(d.frames) do
-        add_single(rows, "显示", ft.label, ft.value)
-    end
-    add_single(rows, "显示", "画面", d.screen_default)
-    add_brightness_row(rows, d, "最大内容亮度")
-
-    -- 视频
-    local v = collect_video()
-    if v then add_video_rows(rows, v, false) end
-
-    -- 音频
-    local a = collect_audio()
-    if a then add_audio_rows(rows, a, false) end
-
-    return {page = "__default", mode = "merged", title = "统计信息", rows = rows}
-end
-
-local function build_detail_glass()
+local function build_stats_page()
     local rows = {}
 
     -- 文件
@@ -735,17 +669,21 @@ local function build_detail_glass()
         {"像素格式", d.target_pixel},
         {"色彩", d.target_color},
     })
-    add_brightness_row(rows, d, "最大亮度")
+    add_brightness_row(rows, d)
 
     -- 视频
     local v = collect_video()
-    if v then add_video_rows(rows, v, true) end
+    if v then add_video_rows(rows, v) end
 
     -- 音频
     local a = collect_audio()
-    if a then add_audio_rows(rows, a, true) end
+    if a then add_audio_rows(rows, a) end
 
-    return {page = "__detail", mode = "detail", title = "详细信息 (UP/DOWN 滚动)", rows = rows}
+    return {
+        page = "__stats", mode = "stats",
+        title = "统计信息", scroll_title = "统计信息 (UP/DOWN 滚动)",
+        rows = rows,
+    }
 end
 
 -- ── 其余分页（保留原有按键 / 内容顺序，也同样交给 ui_glass 画） ─────────────
@@ -994,16 +932,14 @@ end
 
 -- ── 页面表 / 状态 ────────────────────────────────────────────────────────────
 
-local DETAIL_PAGE = "__detail"
 local curr_page = o.key_page_1
 local pages = {
-    [o.key_page_1] = {idx = 1, f = build_default_glass, desc = "默认", scroll = true},
+    [o.key_page_1] = {idx = 1, f = build_stats_page, desc = "统计信息", scroll = true},
     [o.key_page_2] = {idx = 2, f = page_vo_stats, desc = "扩展帧耗时", scroll = true},
     [o.key_page_3] = {idx = 3, f = page_cache_stats, desc = "缓存统计", scroll = true},
     [o.key_page_4] = {idx = 4, f = page_keybinding_info, desc = "快捷键", scroll = true},
     [o.key_page_5] = {idx = 5, f = page_track_info, desc = "轨道信息", scroll = true},
     [o.key_page_0] = {idx = 0, f = page_perf_stats, desc = "内部性能", scroll = true},
-    [DETAIL_PAGE] = {f = build_detail_glass, desc = "详细信息", scroll = true, hidden = true},
 }
 
 -- ── 与 ui_glass 的通信 ───────────────────────────────────────────────────────
@@ -1192,33 +1128,32 @@ display_timer = mp.add_periodic_timer(o.duration, function()
 end)
 display_timer:kill()
 
--- i：默认页（一次性 4 秒，自动消失；再按 i 重新计时）
-mp.add_key_binding(nil, "display-stats", function()
-    if display_timer:is_enabled() and display_timer.oneshot and curr_page == o.key_page_1 then
-        display_timer:kill()
-        print_page(curr_page)
-        display_timer:resume()
-    else
-        open_page(o.key_page_1, true)
-    end
-end, {repeatable = true})
-
--- Shift+i：详细页（常驻、每秒刷新、UP/DOWN 滚动，再按关闭）
-mp.add_key_binding(nil, "display-stats-toggle", function()
-    if display_timer:is_enabled() and not display_timer.oneshot and curr_page == DETAIL_PAGE then
+-- 统计页只有一个页面：i / Shift+i / 数字 1 都打开同一个全量信息页（常驻、每秒刷新、UP/DOWN 滚动）；
+-- 已经处于该页时再按一次关闭。数字键 2/3/4/5/0 的其它页面行为保持不变。
+local function toggle_stats_page()
+    if display_timer:is_enabled() and curr_page == o.key_page_1 then
         close_stats()
     else
-        open_page(DETAIL_PAGE, false)
+        open_page(o.key_page_1, false)
     end
-end, {repeatable = false})
+end
+
+mp.add_key_binding(nil, "display-stats", toggle_stats_page, {repeatable = false})
+mp.add_key_binding(nil, "display-stats-toggle", toggle_stats_page, {repeatable = false})
 
 for k, page in pairs(pages) do
-    if not page.hidden and page.idx ~= nil then
+    if page.idx ~= nil then
         mp.add_key_binding(nil, "display-page-" .. page.idx, function()
-            open_page(k, true)
-        end, {repeatable = true})
+            if page.idx == 1 then
+                toggle_stats_page()
+            else
+                open_page(k, true)
+            end
+        end, {repeatable = page.idx ~= 1})
         mp.add_key_binding(nil, "display-page-" .. page.idx .. "-toggle", function()
-            if display_timer:is_enabled() and not display_timer.oneshot and curr_page == k then
+            if page.idx == 1 then
+                toggle_stats_page()
+            elseif display_timer:is_enabled() and not display_timer.oneshot and curr_page == k then
                 close_stats()
             else
                 open_page(k, false)
