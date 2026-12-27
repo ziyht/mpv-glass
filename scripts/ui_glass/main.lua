@@ -781,18 +781,17 @@ function get_subtitle_menu_items()
 			num_item('sub-blur', '阴影模糊'),
 		}},
 		{title = '位置与缩放', footnote = '「垂直位置」作用于纯文本字幕（sub-pos），ASS 位置由字幕自身排版决定。'
-			.. '「随窗口缩放」同时设置 sub-scale-with-window 与 sub-ass-scale-with-window；'
-			.. '「使用字幕自带样式」开启时保持 ASS 原有样式，关闭时 sub-ass-override=force，上方样式设置对 ASS 生效。'
+			.. '「随窗口缩放」同时设置 sub-scale-with-window 与 sub-ass-scale-with-window。'
 			.. '悬停或移到候选值上即预览，移开恢复，点击才保存。', items = {
 			num_item('sub-pos', '垂直位置'),
 			{title = '随窗口缩放', hint = scale_hint, items = {
 				set_item('开', 'scale-with-window', 'yes', st and sa, '文本与 ASS 均随窗口缩放'),
 				set_item('关', 'scale-with-window', 'no', not st and not sa, '文本与 ASS 按视频分辨率缩放'),
 			}},
-			{title = '使用字幕自带样式', hint = ass_on and '开 · 原样' or '关 · 套用上方', items = {
-				set_item('开', 'ass-override', 'on', ass_on, '保持 ASS 原有样式（当前 ' .. SUB_CONF_ASS_OVERRIDE .. '）'),
-				set_item('关', 'ass-override', 'off', not ass_on, '上方样式对 ASS 生效（force）'),
-			}},
+		}},
+		{title = '使用字幕自带样式', hint = ass_on and '开 · 原样' or '关 · 套用上方', items = {
+			set_item('开', 'ass-override', 'on', ass_on, '保持 ASS 原有样式（当前 ' .. SUB_CONF_ASS_OVERRIDE .. '）'),
+			set_item('关', 'ass-override', 'off', not ass_on, '上方样式对 ASS 生效（force）'),
 		}},
 	}
 end
