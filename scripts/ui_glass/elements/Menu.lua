@@ -1615,6 +1615,7 @@ function Menu:render()
 		edge = math.max(0, math.min(2, config.opacity.top_bar_border / 0.5)), owner = self,
 	}
 	local halo = 1.6 * glass_scale
+	local fake_bold = 0.03 -- 叠在字上的描边宽度（字号的比例），用来代替对行内字体无效的 \b1
 	-- `dark = true`：深色字（正在播放项，白色高亮条上）不加黑色光晕，否则字会被自己的光晕糊成一团。
 	local function with_halo(opts, opacity, dark)
 		if not glass or dark then return opts end
@@ -1962,15 +1963,33 @@ function Menu:render()
 				elseif item.align == 'center' then
 					title_x, align = content_ax + (title_clip_bx - content_ax) / 2, 5
 				end
-				ass:txt(title_x, item_center_y, align, title, with_halo({
+				local title_opacity = menu_opacity * (item.muted and 0.5 or 1)
+				local title_opts = with_halo({
 					size = self.font_size,
 					color = font_color,
 					italic = item.italic,
 					bold = item.bold,
 					wrap = 2,
-					opacity = menu_opacity * (item.muted and 0.5 or 1),
+					opacity = title_opacity,
 					clip = clip,
-				}, menu_opacity * (item.muted and 0.5 or 1), item.active))
+				}, title_opacity, item.active)
+				-- 行内 \fn 指定字体后 \b1 只对带粗体字重的字体生效（libass 不合成粗体），选中项会看不出加粗。
+				-- 所以带 font 的标题不用 \b1，在字上再叠一层同色的细描边来加粗，各字体粗细一致
+				local fake_bold = item.font and (title_opts.bold or (title_opts.bold == nil and options.font_bold))
+				if fake_bold then title_opts.bold = false end
+				ass:txt(title_x, item_center_y, align, title, title_opts)
+				if fake_bold then
+					ass:txt(title_x, item_center_y, align, title, {
+						size = self.font_size,
+						color = font_color,
+						italic = item.italic,
+						border = round(fake_bold * self.font_size * 2) / 2,
+						border_color = font_color,
+						wrap = 2,
+						opacity = title_opacity,
+						clip = clip,
+					})
+				end
 			end
 		end
 

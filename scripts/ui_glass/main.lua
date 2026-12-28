@@ -718,6 +718,7 @@ local function get_font_list()
 	if #SUB_FONT_LIST == 0 then mp.msg.warn('没有取到系统字体列表') end
 	return SUB_FONT_LIST
 end
+local SYMBOL_FONTS = {webdings = 1, ['zapf dingbats'] = 1, wingdings = 1, ['wingdings 2'] = 1, ['wingdings 3'] = 1}
 local function font_item(title)
 	local cur = mp.get_property('sub-font') or ''
 	local items = {}
@@ -728,7 +729,10 @@ local function font_item(title)
 	for _, name in ipairs(get_font_list()) do
 		if name ~= cur then items[#items + 1] = set_item(name, 'sub-font', name, false) end
 	end
-	for _, item in ipairs(items) do item.font = item.title:gsub('[{}\\]', '') end -- 每个字体名用它自己的字体显示
+	-- 每个字体名用它自己的字体显示。符号字体（字母位置上是图标）除外，名字用它们显示会变成一串看不懂的图形
+	for _, item in ipairs(items) do
+		if not SYMBOL_FONTS[item.title:lower()] then item.font = item.title:gsub('[{}\\]', '') end
+	end
 	if #items == (cur ~= '' and 1 or 0) then
 		items[#items + 1] = {title = '未取到系统字体列表', value = 'ignore', muted = true, selectable = false, italic = true}
 	end
