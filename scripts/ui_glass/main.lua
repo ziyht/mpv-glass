@@ -686,13 +686,32 @@ end
 -- 系统字体家族名。mpv 没有列出字体的属性（osd-fonts 在 0.41 里不存在），只能起子进程：macOS 用系统自带的 /usr/bin/osascript 调
 --   CoreText（与 mpv 的 coretext 字体提供程序同一个接口，且不依赖 PATH —— GUI 启动的 mpv 找不到 PATH 里的 fc-list），
 --   其它平台用 fc-list。按顺序尝试，取到非空列表为止；都取不到（或字体提供程序设为 none）时菜单里只留「当前字体」
+-- macOS：每行输出「家族名」或「家族名 + 制表符 + 中文名」。中文名取自字体文件 name 表里的中文家族名（优先简体，没有再取繁体），
+-- 与取家族名用的是同一个系统接口（CoreText）。整个调用实测约 130 毫秒（220 多个字体）
+-- 脚本里带 ]]，所以用带等号的长括号
+local FONT_JS = [==[
+ObjC.import("CoreText");ObjC.import("Foundation");
+ObjC.bindFunction("CTFontManagerCopyAvailableFontFamilyNames",["id",[]]);
+ObjC.bindFunction("CTFontCreateWithName",["id",["id","double","id"]]);
+function b64(s){var o=[],d="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",buf=0,bits=0;
+for(var i=0;i<s.length;i++){var c=d.indexOf(s[i]);if(c<0)continue;buf=(buf<<6)|c;bits+=6;if(bits>=8){bits-=8;o.push((buf>>bits)&255);}}return o;}
+function cn(f){var t=null,best=null,rank=9;
+try{t=ObjC.castRefToObject($.CTFontCopyTable(f,0x6E616D65,0));}catch(e){return null;}
+var b=b64(ObjC.unwrap(t.base64EncodedStringWithOptions(0))),n=b[2]<<8|b[3],base=b[4]<<8|b[5];
+for(var i=0;i<n;i++){var r=6+i*12,p=b[r]<<8|b[r+1],e=b[r+2]<<8|b[r+3],l=b[r+4]<<8|b[r+5],id=b[r+6]<<8|b[r+7],len=b[r+8]<<8|b[r+9],off=b[r+10]<<8|b[r+11];
+if(!((p==3&&e==1)||p==0))continue;
+var k=(l==0x804?0:l==0x404?2:9)+(id==16?0:id==1?1:9);if(k>=rank)continue;
+var s="";for(var j=0;j<len;j+=2)s+=String.fromCharCode(b[base+off+j]<<8|b[base+off+j+1]);best=s;rank=k;}
+return rank<9?best:null;}
+var a=$.CTFontManagerCopyAvailableFontFamilyNames(),o=[];
+for(var i=0;i<a.count;i++){var n=ObjC.unwrap(a.objectAtIndex(i)),c=null;try{c=cn($.CTFontCreateWithName($(n),12,$()));}catch(e){}o.push(c?n+"\t"+c:n);}
+o.join("\n")]==]
 local FONT_CMDS = {
-	{'/usr/bin/osascript', '-l', 'JavaScript', '-e', 'ObjC.bindFunction("CTFontManagerCopyAvailableFontFamilyNames",["id",[]]);' ..
-		'ObjC.import("CoreText");var a=$.CTFontManagerCopyAvailableFontFamilyNames(),o=[];' ..
-		'for(var i=0;i<a.count;i++)o.push(ObjC.unwrap(a.objectAtIndex(i)));o.join("\\n")'},
+	{'/usr/bin/osascript', '-l', 'JavaScript', '-e', FONT_JS},
 	{'fc-list', ':', 'family'},
 }
 local SUB_FONT_LIST
+local SUB_FONT_ZH = {} -- 字体家族名 → 中文名；只用于显示，写入 sub-font 的仍是家族名
 -- 缓存只在一次菜单操作期间有效：菜单的打开/关闭（及切换文件）会让菜单类型属性变化，此时丢弃缓存，下次用到再重新取
 mp.observe_property('user-data/ui_glass/menu/type', nil, function() SUB_FONT_LIST = nil end)
 local function get_font_list()
@@ -703,9 +722,14 @@ local function get_font_list()
 			local res = mp.command_native({name = 'subprocess', capture_stdout = true, playback_only = false, args = args})
 			if res and res.status == 0 and res.stdout then
 				for line in res.stdout:gmatch('[^\n]+') do
+					local zh, tab = nil, line:find('\t', 1, true)
+					if tab then zh, line = trim(line:sub(tab + 1)), line:sub(1, tab - 1) end -- 「家族名<TAB>中文名」
 					for name in line:gmatch('[^,]+') do
 						name = trim(name):gsub('\\(.)', '%1')
-						if #name > 0 and name:sub(1, 1) ~= '.' then names[name] = true end
+						if #name > 0 and name:sub(1, 1) ~= '.' then
+							names[name] = true
+							if zh and #zh > 0 then SUB_FONT_ZH[name] = zh end
+						end
 					end
 				end
 			end
@@ -718,7 +742,17 @@ local function get_font_list()
 	if #SUB_FONT_LIST == 0 then mp.msg.warn('没有取到系统字体列表') end
 	return SUB_FONT_LIST
 end
-local SYMBOL_FONTS = {webdings = 1, ['zapf dingbats'] = 1, wingdings = 1, ['wingdings 2'] = 1, ['wingdings 3'] = 1}
+-- 字体的中文名；没有的话返回 nil。当前字体可能不是家族名而是家族里的一个字重（如「LXGW WenKai Light」
+-- 属于家族「LXGW WenKai」），这时用家族的中文名加上字重部分
+local function font_zh(name)
+	if SUB_FONT_ZH[name] then return SUB_FONT_ZH[name] end
+	for family, zh in pairs(SUB_FONT_ZH) do
+		if name:sub(1, #family):lower() == family:lower() and name:sub(#family + 1, #family + 1) == ' ' then
+			return zh .. name:sub(#family + 1)
+		end
+	end
+end
+local SYMBOL_FONTS = {webdings = 1, ['zapf dingbats'] = 1, wingdings = 1, ['wingdings 2'] = 1, ['wingdings 3'] = 1} -- 键是小写的字体名
 local function font_item(title)
 	local cur = mp.get_property('sub-font') or ''
 	local items = {}
@@ -726,12 +760,18 @@ local function font_item(title)
 		items[1] = set_item(cur, 'sub-font', cur, true, '当前')
 		items[1].separator = true
 	end
-	for _, name in ipairs(get_font_list()) do
-		if name ~= cur then items[#items + 1] = set_item(name, 'sub-font', name, false) end
+	local zh_cur = font_zh(cur)
+	if zh_cur then -- 当前字体：显示中文名，提示里带上原字体名
+		items[1].title, items[1].hint = zh_cur, '当前 · ' .. cur
 	end
-	-- 每个字体名用它自己的字体显示。符号字体（字母位置上是图标）除外，名字用它们显示会变成一串看不懂的图形
+	for _, name in ipairs(get_font_list()) do
+		local zh = font_zh(name)
+		if name ~= cur then items[#items + 1] = set_item(zh or name, 'sub-font', name, false, zh and name or nil) end
+	end
+	-- 每个字体名用它自己的字体显示（中文名也用这种字体显示，缺的字形由系统回退）。
+	-- 符号字体（字母位置上是图标）除外，名字用它们显示会变成一串看不懂的图形
 	for _, item in ipairs(items) do
-		if not SYMBOL_FONTS[item.title:lower()] then item.font = item.title:gsub('[{}\\]', '') end
+		if not SYMBOL_FONTS[item.value:lower()] then item.font = item.value:gsub('[{}\\]', '') end
 	end
 	if #items == (cur ~= '' and 1 or 0) then
 		items[#items + 1] = {title = '未取到系统字体列表', value = 'ignore', muted = true, selectable = false, italic = true}
