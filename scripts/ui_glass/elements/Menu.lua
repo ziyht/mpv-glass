@@ -181,6 +181,7 @@ function Menu:init(data, callback, opts)
 	end
 	mp.set_property_native('user-data/ui_glass/menu/type', self.type or 'undefined')
 	self:update(data)
+	self.positioned = true -- 之后的 update() 都是菜单开着时的内容刷新（见 update 里对 keep_dy 的说明）
 
 	for _, menu in ipairs(self.all) do self:scroll_to_index(menu.selected_index, menu.id) end
 	if self.mouse_nav then self.current.selected_index = nil end
@@ -224,6 +225,9 @@ function Menu:update(data)
 	local internal_props_set = create_set(itable_append({'is_root', 'submenu_path', 'id', 'items'}, menu_state_props))
 
 	table_assign_exclude(new_root, data, internal_props_set)
+	-- 2026-12-29 patch: 刷新菜单内容时没带 on_focus 的话沿用原来的。原来刷新后 on_focus 丢失（悬停预览靠它取消 / 触发），
+	--   点过任意一项（触发刷新）之后悬停预览就不再出现
+	if self.root and self.root.on_focus ~= nil then new_root.on_focus = new_root.on_focus or self.root.on_focus end
 
 	local i = 0
 	while i < #menus_to_serialize do
@@ -293,10 +297,13 @@ function Menu:update(data)
 	end
 
 	self.root, self.all, self.by_id = new_root, new_all, new_by_id
+	-- 2026-12-29 patch: 菜单开着时刷新内容（如选完字体）不动整串菜单的纵向位置。原来会按新的高度重新往屏内收，
+	--   长列表（字体列表）一刷新，整串菜单就从下面跳到上面
+	self.keep_dy = self.positioned and self.anchor_dy
 	self.current = self.by_id[old_current_id] or self.root
 
 	-- 指针正指着某一项时，刷新后指针移动之前不再按位置重新选中：原位置上换上来的可能是另一项（见上），按位置选中会把它当成刚移上去而预览
-	if self.mouse_hovered_index then self.hover_hold = true end
+	if self.mouse_hovered_index then self.hover_hold, self.hold_x, self.hold_y = true, cursor.x, cursor.y end
 	self:update_content_dimensions()
 	self:reset_navigation()
 
@@ -376,6 +383,9 @@ function Menu:update_content_dimensions()
 			title_opts.italic = item.italic or false
 			item.title_width = text_width(item.title, title_opts)
 			item.hint_width = text_width(item.hint, hint_opts)
+			-- 2026-12-29 patch: 提示文字会变长的项（如字体列表里，选中的字体前面多出「当前 · 」）按变长后的宽度留位：
+			--   选中另一项时面板宽度不变，右边的面板不会跟着挪动
+			if item.hint_max then item.hint_width = math.max(item.hint_width, text_width(item.hint_max, hint_opts)) end
 			title_opts.italic = false
 
 			local item_title_width = item.title_width > 0 and item.title_width + text_safety or 0
@@ -578,6 +588,7 @@ function Menu:update_coordinates()
 				or math.min(a.x + a.w + gap, right - plate_w))
 		end
 	end
+	if self.keep_dy then dy, self.keep_dy = self.keep_dy, nil end -- 内容刷新时保持原纵向位置，见 Menu:update
 	self.anchor_dx, self.anchor_dy = ax - centered, dy
 	ax = ax + self.offset_x
 	local content_top = self:menu_content_top(menu)
@@ -1599,6 +1610,9 @@ function Menu:update_dim(menu, target)
 end
 
 function Menu:render()
+	-- 2026-12-29 patch: 刷新菜单项后指针一旦真的移动了，就恢复正常地按位置选中（原来没有地方清除这个状态，刷新过一次后
+	--   （点击过任意一项后）悬停不再换项，字体、字号的悬停预览也就不出现了）
+	if self.hover_hold and (cursor.x ~= self.hold_x or cursor.y ~= self.hold_y) then self.hover_hold = false end
 	for _, menu in ipairs(self.all) do
 		if menu.fling then
 			local time_delta = state.render_last_time - menu.fling.time

@@ -609,9 +609,17 @@ end
 local ASS_OVERRIDE = ({yes = 'yes', scale = 'scale'})[mp.get_property('options/sub-ass-override')] or 'yes'
 -- ASS 字幕的样式由「ASS 字幕」里勾选的项目决定：sub-ass-style-overrides 按勾选项（ui_state['ass-apply']）和各设置项的当前值现算，
 --   不存（mpv.conf 不改写）；勾选的项换成菜单里的值，其余留给字幕自带的样式
--- ASS 字幕的画布高度（PlayResY）：字号、描边、阴影在 ASS 里以画布高度为单位，而 sub-font-size 等以 720 为基准，
---   mpv 没有把当前字幕的画布高度提供给脚本，这里按 libass 的默认值 288 换算
-local ASS_PLAYRES = 288 / 720
+-- mpv 没有把当前字幕的画布高度提供给脚本：外挂的 ASS/SSA 文件从文件头读 PlayResY（实测：字号、描边、阴影按文件的画布高度原样套用）；
+--   读不到（内嵌字幕、文件里没写）按 libass 的默认值 288 换算
+local function ass_playres_y()
+	local path = mp.get_property('current-tracks/sub/external-filename')
+	if not path or not path:lower():match('%.ass?$') then return 288 end
+	local f = io.open(path, 'rb')
+	if not f then return 288 end
+	local data = f:read(8192) or ''
+	f:close()
+	return tonumber((data:gsub('\239\187\191', '')):match('PlayResY:%s*([%d%.]+)')) or 288
+end
 local ASS_GROUPS = {font = '字体', size = '字号', bold = '粗体斜体', color = '文字颜色', outline = '描边', shadow = '阴影'} -- 勾选项
 local ASS_ORDER = {'font', 'size', 'bold', 'color', 'outline', 'shadow'} -- 子菜单里的顺序
 local ASS_FIELDS = { -- {所属勾选项, ASS 样式字段, 对应的 sub-* 属性, 取值方式：nil 数值（按画布换算）/'color'/'bool'/'font'}
@@ -640,6 +648,7 @@ local function ass_style_overrides(values)
 	local all = ui_state['ass-apply'] == 'all'
 	local apply = ass_applied()
 	local fields = {}
+	local playres = ass_playres_y() / 720 -- ASS 里的字号、描边、阴影以字幕画布高度为单位，菜单里的值以 720 为基准
 	for _, spec in ipairs(ASS_FIELDS) do
 		local group, field, prop, kind = spec[1], spec[2], spec[3], spec[4]
 		if all or apply[group] then
@@ -647,7 +656,7 @@ local function ass_style_overrides(values)
 			if v == nil then v = kind == 'bool' and (mp.get_property_bool(prop) and 'yes' or 'no') or mp.get_property(prop) or '' end
 			if kind == 'color' then v = ass_color(v)
 			elseif kind == 'bool' then v = (v ~= 'no' and v ~= 'false') and '1' or '0'
-			elseif kind ~= 'font' then v = fmt_num((tonumber(v) or 0) * ASS_PLAYRES) end
+			elseif kind ~= 'font' then v = fmt_num((tonumber(v) or 0) * playres) end
 			fields[#fields + 1] = field .. '=' .. v
 		end
 	end
@@ -799,12 +808,13 @@ local function font_item(title)
 		local current = name == cur
 		listed = listed or current
 		local item = set_item(name, 'sub-font', name, current)
+		item.hint_max = '当前 · ' .. name -- 每一行都按「当前 · 名字」的宽度留位：选中哪一项，列宽都不变
 		-- 名字用这种字体自己的字体显示（中文名也是，缺的字形由系统回退）；符号字体（字母位置上是图标）除外
 		local zh = font_zh(name)
 		item.title = zh or name
 		if zh then item.hint = name end
 		if not SYMBOL_FONTS[name:lower()] then item.font = (name:gsub('[{}\\]', '')) end
-		if current then item.hint = '当前 · ' .. name end
+		if current then item.hint = item.hint_max end
 		items[#items + 1] = item
 	end
 	if cur ~= '' and not listed then
@@ -856,6 +866,38 @@ function get_subtitle_menu_items()
 	local ass_apply = {title = 'ASS 字幕', hint = '按勾选生效',
 		footnote = '点一项即切换：勾选的项目按字幕菜单里的设置生效，没勾选的保持字幕自带的样子，可以多选。', items = apply_items}
 	return {
+		{title = '字幕延迟', hint = delay == 0 and '0 秒' or ((delay > 0 and '+' or '') .. fmt_num(delay) .. ' 秒'),
+			footnote = '字幕时间偏移（sub-delay），步进 0.5 秒；重置为 0。只作用于当前文件，不保存。', items = {
+				step_item('−0.5 秒', 'sub-delay', -0.5),
+				step_item('+0.5 秒', 'sub-delay', 0.5),
+				set_item('重置', 'sub-delay', '0'),
+			}},
+		{title = '字体', hint = font_hint, footnote = style_footnote, items = {
+			font_item('字体'),
+			num_item('sub-font-size', '字号'),
+			{title = '粗体', hint = mp.get_property_bool('sub-bold') and '开' or '关',
+				items = yes_no('sub-bold', mp.get_property_bool('sub-bold'))},
+			{title = '斜体', hint = mp.get_property_bool('sub-italic') and '开' or '关',
+				items = yes_no('sub-italic', mp.get_property_bool('sub-italic'))},
+			color_item('sub-color', '文字颜色'),
+		}},
+		{title = '描边与阴影', hint = font_hint, footnote = style_footnote, items = {
+			soft,
+			num_item('sub-border-size', '描边粗细'),
+			color_item('sub-border-color', '描边颜色'),
+			num_item('sub-shadow-offset', '阴影距离'),
+			color_item('sub-shadow-color', '阴影颜色'),
+			num_item('sub-blur', '阴影模糊'),
+		}},
+		{title = '位置与缩放', footnote = '「垂直位置」作用于纯文本字幕（sub-pos），ASS 位置由字幕自身排版决定。'
+			.. '「随窗口缩放」同时设置 sub-scale-with-window 与 sub-ass-scale-with-window。'
+			.. '悬停或移到候选值上即预览，移开恢复，点击才保存。', items = {
+			num_item('sub-pos', '垂直位置'),
+			{title = '随窗口缩放', hint = scale_hint, items = {
+				set_item('开', 'scale-with-window', 'yes', st and sa, '文本与 ASS 均随窗口缩放'),
+				set_item('关', 'scale-with-window', 'no', not st and not sa, '文本与 ASS 按视频分辨率缩放'),
+			}},
+		}},
 		{title = '选择字幕', hint = '轨道 / 外挂 / 在线', icon = 'chevron_right', items = select_subtitle_items()}, -- 内联子菜单，见 lib/menus.lua
 		ass_apply,
 	}
@@ -948,6 +990,10 @@ mp.register_script_message('subtitle-menu', function(action, key, value)
 	elseif key and (action == 'set' or action == 'preview') then
 		set_sub_prop(key, hex_decode(value), action == 'preview')
 	end
+end)
+-- 切换字幕轨后按新字幕的画布高度重算（悬停预览期间不动，预览结束恢复时会重算）
+mp.observe_property('current-tracks/sub/external-filename', 'string', function()
+	if not next(preview_saved) then mp.set_property('sub-ass-style-overrides', ass_style_overrides()) end
 end)
 
 -- Determine path to ziggy
