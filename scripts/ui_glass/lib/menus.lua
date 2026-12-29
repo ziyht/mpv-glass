@@ -348,6 +348,28 @@ function create_select_tracklist_type_menu_opener(opts)
 		end
 	end
 
+	if opts.type == 'sub' then
+		-- 供字幕菜单里内联的「选择字幕」子菜单用（main.lua 的 get_subtitle_menu_items）：轨道列表和选中处理都用这里的
+		select_subtitle_items = function()
+			local items, first = serialize_tracklist(mp.get_property_native('track-list'))
+			local cmd = 'script-message-to ui_glass subtitle-menu track '
+			local inline = {{title = '无', value = cmd .. 'no', active = get_props() == nil, keep_open = true, separator = true}}
+			for i = first, #items do -- 外挂轨道的重载、移除按钮依赖单独菜单的动作处理，内联时不带
+				local row = items[i]
+				row.actions, row.keep_open = nil, true
+				row.value = cmd .. row.value
+				inline[#inline + 1] = row
+			end
+			inline[#inline].separator = true
+			for _, entry in ipairs({{'加载外挂字幕', '打开文件', opts.load_command}, {'在线下载字幕', nil, opts.download_command}}) do
+				if entry[3] then
+					inline[#inline + 1] = {title = entry[1], hint = entry[2], bold = true, italic = true, value = entry[3], keep_open = true}
+				end
+			end
+			return inline
+		end
+		select_subtitle_track = handle_activate
+	end
 	return create_self_updating_menu_opener({
 		title = opts.title,
 		footnote = t('Toggle to disable.') .. ' ' .. t('Paste path or url to add.'),

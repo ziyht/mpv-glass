@@ -439,7 +439,12 @@ function Menu:update_dimensions()
 	for _, menu in ipairs(self.all) do
 		if menu.search then self.has_search = true end
 		local width = math.max(menu.search and menu.search.max_width or 0, menu.max_width)
-		menu.width = round(clamp(min_width, width, width_available))
+		local computed = round(clamp(min_width, width, width_available))
+		-- 2026-12-29 patch: 菜单打开期间各级面板的宽度只增不减（按 id 记住用过的最大宽度）。菜单项刷新时（如选完字体）
+		--   提示文字变了，面板不再忽宽忽窄，右边的面板也就不会左右移动；尺寸随设置项增长的行（见 ASS 字幕的勾选项）除外
+		self.widths = self.widths or {}
+		menu.width = math.max(self.widths[menu.id] or computed, computed)
+		self.widths[menu.id] = menu.width
 		local title_height = (menu.is_root and menu.title or menu.search) and
 			self.scroll_step + self.separator_size + 1 or 0
 		local footnote_height = self.font_size * 1.5
@@ -895,9 +900,9 @@ function Menu:move_selected_item_by(delta)
 	end
 end
 
-function Menu:on_display() self:update_dimensions() end
-function Menu:on_prop_fullormaxed() self:update_content_dimensions() end
-function Menu:on_options() self:update_content_dimensions() end
+function Menu:on_display() self.widths = nil; self:update_dimensions() end
+function Menu:on_prop_fullormaxed() self.widths = nil; self:update_content_dimensions() end -- 画面变了，宽度重新算
+function Menu:on_options() self.widths = nil; self:update_content_dimensions() end
 
 function Menu:handle_cursor_down()
 	if self.proximity_raw <= 0 then
@@ -1780,7 +1785,7 @@ function Menu:render()
 			}
 
 			-- Select hovered item
-			if is_current and self.mouse_nav and not self.hover_hold -- 刷新菜单项后指针没动时不按位置重新选中，见 Menu:update
+			if is_current and self.mouse_nav and (not self.hover_hold or is_selected) -- 刷新菜单项后指针没动时不按位置重新选中（原来选中的那一项除外，还能继续点），见 Menu:update
 				and (submenu_is_hovered or get_point_to_rectangle_proximity(cursor, item_rect_hitbox) <= 0) then
 				self.mouse_hovered_index = index
 				-- Do not select items if cursor is moving towards a submenu
