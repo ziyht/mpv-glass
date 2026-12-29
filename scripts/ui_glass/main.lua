@@ -592,22 +592,7 @@ local SUB_PROPS = {'sub-font', 'sub-font-size', 'sub-bold', 'sub-italic', 'sub-c
 	'sub-border-size', 'sub-border-color', 'sub-shadow-offset', 'sub-shadow-color', 'sub-blur', 'sub-pos',
 	'sub-scale-with-window', 'sub-ass-scale-with-window', 'sub-ass-override'}
 for _, p in ipairs(SUB_PROPS) do SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = p end
-local SUB_CONF_ASS_OVERRIDE = mp.get_property('options/sub-ass-override') or 'scale'
--- sub-ass-style-overrides 跟着「使用字幕自带样式」和当前字体现算，不存（mpv.conf 不改写）：
---   开：sub-ass-override 保持配置里的值，ASS 字幕用自带的样式，只把字体换成菜单里选的（FontName=<当前字体>）；
---   关（force）：菜单里的字体、字号、颜色、描边、阴影全部生效，不再单独覆盖字体
-local function ass_style_overrides(font)
-	return 'FontName=' .. (font or ui_state['sub-font'] or mp.get_property('sub-font') or '')
-end
-local function apply_sub_settings()
-	local ass_off = ui_state['sub-ass-override'] == 'force' -- 不读属性：刚设的属性还没生效
-	for _, p in ipairs(SUB_PROPS) do
-		local v = ui_state[p]
-		if v then mp.set_property(p, v) end
-	end
-	mp.set_property('sub-ass-style-overrides', ass_off and '' or ass_style_overrides())
-end
-apply_sub_settings()
+SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = 'ass-apply' -- 对 ASS 字幕生效的设置项，重启和切换文件后恢复
 local function fmt_num(v)
 	local s = string.format('%.2f', tonumber(v) or 0):gsub('%.?0+$', '')
 	return s == '-0' and '0' or s
@@ -619,6 +604,62 @@ local function norm_color(v)
 	if #h == 8 then return h end
 	return '#' .. h
 end
+local SUB_CONF_ASS_OVERRIDE = mp.get_property('options/sub-ass-override') or 'scale'
+-- sub-ass-style-overrides 跟着「使用字幕自带样式」、对 ASS 生效的勾选项（ui_state['ass-apply']）和各设置项的当前值现算，不存（mpv.conf 不改写）：
+--   sub-ass-override 保持配置里的值；勾选的设置项换成菜单里的值，其余字段留给字幕自带的样式
+-- ASS 字幕的画布高度（PlayResY）：字号、描边、阴影在 ASS 里以画布高度为单位，而 sub-font-size 等以 720 为基准，
+--   mpv 没有把当前字幕的画布高度提供给脚本，这里按 libass 的默认值 288 换算
+local ASS_PLAYRES = 288 / 720
+local ASS_GROUPS = {font = '字体', size = '字号', bold = '粗体斜体', color = '文字颜色', outline = '描边', shadow = '阴影'} -- 勾选项
+local ASS_ORDER = {'font', 'size', 'bold', 'color', 'outline', 'shadow'} -- 子菜单里的顺序
+local ASS_FIELDS = { -- {所属勾选项, ASS 样式字段, 对应的 sub-* 属性, 取值方式：nil 数值（按画布换算）/'color'/'bool'/'font'}
+	{'font', 'FontName', 'sub-font', 'font'},
+	{'size', 'Fontsize', 'sub-font-size'},
+	{'bold', 'Bold', 'sub-bold', 'bool'}, {'bold', 'Italic', 'sub-italic', 'bool'},
+	{'color', 'PrimaryColour', 'sub-color', 'color'},
+	{'outline', 'Outline', 'sub-border-size'}, {'outline', 'OutlineColour', 'sub-border-color', 'color'},
+	{'shadow', 'Shadow', 'sub-shadow-offset'}, {'shadow', 'BackColour', 'sub-shadow-color', 'color'}, {'shadow', 'Blur', 'sub-blur'},
+}
+local ASS_PROPS = {} -- 对应到 ASS 样式字段的 sub-* 属性
+for _, spec in ipairs(ASS_FIELDS) do ASS_PROPS[spec[3]] = true end
+-- ASS 颜色是 &HAABBGGRR；sub-* 的颜色是 #AARRGGBB
+local function ass_color(v)
+	local h = norm_color(v):sub(2)
+	return '&H' .. h:sub(1, 4) .. h:sub(7, 8) .. h:sub(5, 6) .. h:sub(3, 4)
+end
+-- 勾选了的设置项 {勾选项 = true}；没设置过时默认只有「字体」
+local function ass_applied()
+	local apply = {}
+	for group in (ui_state['ass-apply'] or 'font'):gmatch('[^,]+') do apply[group] = true end
+	return apply
+end
+-- values：这次刚改动、写入属性后还没生效的值（{属性名=值}），取不到的读属性
+local function ass_style_overrides(values)
+	local all = ui_state['ass-apply'] == 'all'
+	local apply = ass_applied()
+	local fields = {}
+	for _, spec in ipairs(ASS_FIELDS) do
+		local group, field, prop, kind = spec[1], spec[2], spec[3], spec[4]
+		if all or apply[group] then
+			local v = values and values[prop]
+			if v == nil then v = kind == 'bool' and (mp.get_property_bool(prop) and 'yes' or 'no') or mp.get_property(prop) or '' end
+			if kind == 'color' then v = ass_color(v)
+			elseif kind == 'bool' then v = (v ~= 'no' and v ~= 'false') and '1' or '0'
+			elseif kind ~= 'font' then v = fmt_num((tonumber(v) or 0) * ASS_PLAYRES) end
+			fields[#fields + 1] = field .. '=' .. v
+		end
+	end
+	return table.concat(fields, ',')
+end
+local function apply_sub_settings()
+	local ass_off = ui_state['sub-ass-override'] == 'force' -- 不读属性：刚设的属性还没生效
+	for _, p in ipairs(SUB_PROPS) do
+		local v = ui_state[p]
+		if v then mp.set_property(p, v) end
+	end
+	mp.set_property('sub-ass-style-overrides', ass_off and '' or ass_style_overrides(ui_state))
+end
+apply_sub_settings()
 local function color_hex(prop)
 	local h = norm_color(mp.get_property(prop))
 	return h:sub(1, 2) == 'FF' and '#' .. h:sub(3) or '#' .. h
@@ -736,40 +777,48 @@ local function get_font_list()
 	return SUB_FONT_LIST
 end
 -- 字体的中文名；没有的话返回 nil。当前字体可能不是家族名而是家族里的一个字重（如「LXGW WenKai Light」
--- 属于家族「LXGW WenKai」），这时用家族的中文名加上字重部分
+-- 属于家族「LXGW WenKai」），这时用家族的中文名加上字重部分（多个家族都是它的前缀时取最长的）
 local function font_zh(name)
 	if SUB_FONT_ZH[name] then return SUB_FONT_ZH[name] end
-	for family, zh in pairs(SUB_FONT_ZH) do
-		if name:sub(1, #family):lower() == family:lower() and name:sub(#family + 1, #family + 1) == ' ' then
-			return zh .. name:sub(#family + 1)
-		end
+	local family_match
+	for family in pairs(SUB_FONT_ZH) do
+		if name:sub(1, #family):lower() == family:lower() and name:sub(#family + 1, #family + 1) == ' '
+			and #family > #(family_match or '') then family_match = family end
 	end
+	return family_match and SUB_FONT_ZH[family_match] .. name:sub(#family_match + 1) or nil
 end
 local SYMBOL_FONTS = {webdings = 1, ['zapf dingbats'] = 1, wingdings = 1, ['wingdings 2'] = 1, ['wingdings 3'] = 1} -- 键是小写的字体名
+-- 列表固定按字母顺序排列，当前字体在它原来的位置上标出，不挪动：选完字体后各项的位置都不变
 local function font_item(title)
 	local cur = mp.get_property('sub-font') or ''
-	local items = {}
-	if cur ~= '' then
-		items[1] = set_item(cur, 'sub-font', cur, true, '当前')
-		items[1].separator = true
-	end
-	local zh_cur = font_zh(cur)
-	if zh_cur then -- 当前字体：显示中文名，提示里带上原字体名
-		items[1].title, items[1].hint = zh_cur, '当前 · ' .. cur
-	end
-	for _, name in ipairs(get_font_list()) do
+	local list = get_font_list() -- 先取，中文名表才是全的
+	local items, listed = {}, false
+	for _, name in ipairs(list) do
+		local current = name == cur
+		listed = listed or current
+		local item = set_item(name, 'sub-font', name, current)
+		-- 名字用这种字体自己的字体显示（中文名也是，缺的字形由系统回退）；符号字体（字母位置上是图标）除外
 		local zh = font_zh(name)
-		if name ~= cur then items[#items + 1] = set_item(zh or name, 'sub-font', name, false, zh and name or nil) end
+		item.title = zh or name
+		if zh then item.hint = name end
+		if not SYMBOL_FONTS[name:lower()] then item.font = (name:gsub('[{}\\]', '')) end
+		if current then item.hint = '当前 · ' .. name end
+		items[#items + 1] = item
 	end
-	-- 每个字体名用它自己的字体显示（中文名也用这种字体显示，缺的字形由系统回退）。
-	-- 符号字体（字母位置上是图标）除外，名字用它们显示会变成一串看不懂的图形
-	for _, item in ipairs(items) do
-		if not SYMBOL_FONTS[item.value:lower()] then item.font = item.value:gsub('[{}\\]', '') end
+	if cur ~= '' and not listed then
+		-- 系统字体列表里没有的字体（如按字重名设置的「LXGW WenKai Light」）只列这一项，放在最上面
+		local item = set_item(font_zh(cur) or cur, 'sub-font', cur, true, '当前 · ' .. cur)
+		item.font, item.separator = (cur:gsub('[{}\\]', '')), true
+		table.insert(items, 1, item)
 	end
-	if #items == (cur ~= '' and 1 or 0) then
+	if #items == 0 then
 		items[#items + 1] = {title = '未取到系统字体列表', value = 'ignore', muted = true, selectable = false, italic = true}
 	end
-	return {title = title, hint = cur, footnote = '选中的字体对纯文本字幕和 ASS 字幕都生效。悬停或移到某一项上即预览，移开恢复，点击才保存。', items = items}
+	-- 「字体」右侧的提示是当前字体的名字（中文名加原字体名），与列表里同一字体的写法一致
+	local zh = font_zh(cur)
+	return {title = title, hint = zh and zh .. ' / ' .. cur or cur,
+		footnote = '选中的字体对纯文本字幕都生效，对 ASS 字幕在「ASS 字幕应用的设置」里勾选了「字体」时生效。悬停或移到某一项上即预览，移开恢复，点击才保存。',
+		items = items}
 end
 local function yes_no(key, cur)
 	return {
@@ -785,17 +834,36 @@ function get_subtitle_menu_items()
 		or ('文本' .. (st and '开' or '关') .. ' / ASS' .. (sa and '开' or '关'))
 	local ass = mp.get_property('sub-ass-override') or SUB_CONF_ASS_OVERRIDE
 	local ass_on = ass ~= 'force'
-	-- 字幕自带样式开着时，ASS 字幕只换字体；关着时全部按菜单里的样式（两个状态都是选什么字体就换什么字体）
+	-- ASS 字幕：「使用字幕自带样式」为开时只有勾选的设置生效，为关时全部生效（纯文本字幕始终按菜单里的设置）
 	local style_footnote = '纯文本字幕（SRT 等）：字体、字号、粗斜体、颜色、描边、阴影设置全部生效。'
-		.. 'ASS 字幕：「使用字幕自带样式」为开时，颜色、大小、描边、位置保持字幕自带的样子，只有字体换成这里选的；'
+		.. 'ASS 字幕：「使用字幕自带样式」为开时，只有「ASS 字幕应用的设置」里勾选的项目会生效，其余保持字幕自带的样子；'
 		.. '为关时，这里的全部设置都作用于 ASS 字幕。'
 		.. '悬停或移到候选值上即预览，移开恢复，点击才保存。'
-	local font_hint = '纯文本 · ASS ' .. (ass_on and '也换字体' or '全部生效')
+	local font_hint = '纯文本 · ASS ' .. (ass_on and '按勾选生效' or '全部生效')
 	local soft = { -- 柔和阴影开关（见 sub_pairs）
 		title = '柔和阴影', hint = blur > 0 and '开 · 模糊 ' .. fmt_num(blur) or '关 · 硬边', items = {
 			set_item('开', 'soft-shadow', 'yes', blur > 0, '模糊 4、距离 0、半透明黑：边缘逐渐淡出，像菜单文字那样'),
 			set_item('关', 'soft-shadow', 'no', blur == 0, '不模糊；用「阴影距离」「阴影颜色」调硬边阴影'),
 		}}
+	-- 「ASS 字幕应用的设置」：勾选的项目才对 ASS 字幕生效（「使用字幕自带样式」为关时全部生效，这里不再列勾选）
+	local apply_items, applied, apply_set = {}, {}, ass_applied()
+	for _, group in ipairs(ASS_ORDER) do
+		local on = ui_state['ass-apply'] == 'all' or apply_set[group] ~= nil
+		applied[#applied + 1] = on and ASS_GROUPS[group] or nil
+		apply_items[#apply_items + 1] = {title = ASS_GROUPS[group], hint = on and '生效' or '不生效', active = on,
+			value = sub_cmd('toggle', 'ass-apply', group), keep_open = true}
+	end
+	apply_items[#apply_items].separator = true
+	apply_items[#apply_items + 1] = set_item('全部应用', 'ass-apply', 'all', ui_state['ass-apply'] == 'all')
+	apply_items[#apply_items + 1] = set_item('只应用字体', 'ass-apply', 'font', ui_state['ass-apply'] == 'font')
+	local applied_hint = #applied == #ASS_ORDER and '全部' or table.concat(applied, '、')
+	local ass_apply = {title = 'ASS 字幕应用的设置', hint = not ass_on and '关 · 全部生效' or applied_hint ~= '' and applied_hint or '都不应用',
+		footnote = '「使用字幕自带样式」为开时，这里勾选的项目才对 ASS 字幕生效，没勾选的保持字幕自带的样子；点一项即切换。为关时字幕菜单里的设置全部生效。',
+		items = ass_on and apply_items or {
+			{title = '当前全部生效', value = 'ignore', muted = true, selectable = false},
+			{title = '「使用字幕自带样式」为关', value = 'ignore', muted = true, selectable = false},
+		}}
+	if not ass_on then ass_apply.muted = true end
 	return {
 		{title = '选择字幕', hint = '轨道 / 外挂 / 在线', icon = 'chevron_right', value = 'script-binding ui_glass/subtitles'},
 		{title = '字幕延迟', hint = delay == 0 and '0 秒' or ((delay > 0 and '+' or '') .. fmt_num(delay) .. ' 秒'),
@@ -830,11 +898,12 @@ function get_subtitle_menu_items()
 				set_item('关', 'scale-with-window', 'no', not st and not sa, '文本与 ASS 按视频分辨率缩放'),
 			}},
 		}},
-		{title = '使用字幕自带样式', hint = ass_on and '开 · 自带样式 + 菜单字体' or '关 · 全部用菜单样式',
-			footnote = '开：ASS 字幕按字幕自带的样子显示，只把字体换成「字体」里选的。关：字体、字号、粗斜体、颜色、描边、阴影全部换成字幕菜单里设置的。纯文本字幕（SRT 等）不受这个开关影响。', items = {
-			set_item('开', 'ass-override', 'on', ass_on, 'ASS 用字幕自带的颜色、大小、描边、位置，字体用菜单里选的（' .. SUB_CONF_ASS_OVERRIDE .. '）'),
+		{title = '使用字幕自带样式', hint = ass_on and '开 · 自带样式 + 勾选的设置' or '关 · 全部用菜单样式',
+			footnote = '开：ASS 字幕按字幕自带的样子显示，只应用「ASS 字幕应用的设置」里勾选的项目（默认只有字体）。关：字体、字号、粗斜体、颜色、描边、阴影全部换成字幕菜单里设置的。纯文本字幕（SRT 等）不受这个开关影响。', items = {
+			set_item('开', 'ass-override', 'on', ass_on, 'ASS 用字幕自带的样式，只换成「ASS 字幕应用的设置」里勾选的项目（' .. SUB_CONF_ASS_OVERRIDE .. '）'),
 			set_item('关', 'ass-override', 'off', not ass_on, '字体、字号、粗斜体、颜色、描边、阴影全部按字幕菜单里的设置（force）'),
 		}},
+		ass_apply,
 	}
 end
 local menu_refresh_pending = false
@@ -850,13 +919,8 @@ end
 -- 柔和阴影开关 = 一组标定好的值：模糊 4、距离 0、半透明黑（关 = 只取消模糊）；阴影模糊的各档位（sub-blur）则保留用户设的距离和颜色，
 --   仅在阴影还完全透明时（本配置的默认）附带「距离 0 + 半透明黑」，否则只有模糊、看不到阴影。
 --   实测：sub-blur 调大后描边和阴影一起变虚，阴影成为从文字向外逐渐淡出的晕影。
-local function sub_pairs(key, value, force_off)
+local function sub_pairs(key, value)
 	if key == 'scale-with-window' then return {'sub-scale-with-window', value, 'sub-ass-scale-with-window', value} end
-	if key == 'sub-font' then -- 字体一变，ASS 字幕跟着换（见 ass_style_overrides）
-		local kv = {key, value}
-		if not force_off then kv[3], kv[4] = 'sub-ass-style-overrides', ass_style_overrides(value) end
-		return kv
-	end
 	if key == 'ass-override' then
 		local on = value == 'on'
 		return {'sub-ass-override', on and SUB_CONF_ASS_OVERRIDE or 'force', 'sub-ass-style-overrides', on and ass_style_overrides() or ''}
@@ -893,12 +957,22 @@ local function set_sub_prop(key, value, preview)
 	-- 复合项按当时的属性值决定要不要附带其它属性。force_off = 是否处于「使用字幕自带样式」关的状态：点击时属性是刚恢复的、
 	--   还没生效，所以「关 → 开」这种情况不读属性，直接按这次要设成的值当成「开」
 	local force_off = key ~= 'ass-override' and mp.get_property('sub-ass-override') == 'force'
-	local kv = sub_pairs(key, value, force_off)
+	local kv
+	if key == 'ass-apply' then -- 勾选项变了：menu 刷新前先记下，ASS 覆盖按新的勾选重算
+		ui_state['ass-apply'] = value
+		kv = {'sub-ass-style-overrides', force_off and '' or ass_style_overrides()}
+	else
+		kv = sub_pairs(key, value)
+		-- 「使用字幕自带样式」为开时，字体、字号、粗斜体、颜色、描边、阴影一变（点击或悬停预览），ASS 字幕的覆盖按新的值重算，马上生效
+		local values, touched = {}, false
+		for i = 1, #kv, 2 do values[kv[i]], touched = kv[i + 1], touched or ASS_PROPS[kv[i]] or false end
+		if not force_off and touched then kv[#kv + 1], kv[#kv + 2] = 'sub-ass-style-overrides', ass_style_overrides(values) end
+	end
 	if preview then
 		for i = 1, #kv, 2 do preview_saved[kv[i]] = preview_saved[kv[i]] or mp.get_property_native(kv[i]) end
 	else
-		-- sub-ass-style-overrides 跟着「使用字幕自带样式」和当前字体现算，不存；开关拨到「开」时也不存（存下的是「关」时的 force，
-		--   拨回「开」后就该去掉，否则下次启动或切换文件又会被重套成 force）
+		-- sub-ass-style-overrides 跟着「使用字幕自带样式」、勾选项和各设置项的当前值现算，不存；开关拨到「开」时也不存（存下的是
+		--   「关」时的 force，拨回「开」后就该去掉，否则下次启动或切换文件又会被重套成 force）。勾选项（ass-apply）存下来
 		for i = 1, #kv, 2 do
 			local k = kv[i]
 			ui_state[k] = (k ~= 'sub-ass-style-overrides' and not (key == 'ass-override' and value == 'on')) and kv[i + 1] or nil
@@ -916,6 +990,14 @@ mp.register_script_message('subtitle-menu', function(action, key, value)
 		local v = (tonumber(mp.get_property(key)) or 0) + (tonumber(hex_decode(value)) or 0)
 		if spec then v = clamp(spec.min or -math.huge, v, spec.max or math.huge) end
 		set_sub_prop(key, fmt_num(v))
+	elseif action == 'toggle' then -- 切换一个 ASS 勾选项；原来是「全部」时变成除这一项外的全部
+		local apply = ass_applied()
+		value = hex_decode(value)
+		if apply.all then apply = {}; for group in pairs(ASS_GROUPS) do apply[group] = true end end
+		apply[value] = apply[value] and nil or true
+		local names = {}
+		for _, group in ipairs(ASS_ORDER) do if apply[group] then names[#names + 1] = group end end
+		set_sub_prop('ass-apply', table.concat(names, ','))
 	elseif key and (action == 'set' or action == 'preview') then
 		set_sub_prop(key, hex_decode(value), action == 'preview')
 	end
