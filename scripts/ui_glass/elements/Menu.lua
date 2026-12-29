@@ -278,6 +278,12 @@ function Menu:update(data)
 		local old_menu = self.by_id[menu.id]
 		if old_menu then
 			table_assign_props(menu, old_menu, menu_state_props)
+			-- 2026-12-29 patch: 原来选中的项换了序号时（如字体列表：选中后当前字体挪到最上面，其余各项上移一行），选中项跟着它走；
+			--   停在原序号上会变成另一项，看起来像选中的东西被换掉了
+			local old_item = old_menu.selected_index and old_menu.items[old_menu.selected_index]
+			if old_item and old_item.value ~= nil and old_item.value ~= 'ignore' then
+				menu.selected_index = itable_find(menu.items, function(item) return item.value == old_item.value end) or menu.selected_index
+			end
 		else
 			new_menus[#new_menus + 1] = menu
 		end
@@ -289,6 +295,8 @@ function Menu:update(data)
 	self.root, self.all, self.by_id = new_root, new_all, new_by_id
 	self.current = self.by_id[old_current_id] or self.root
 
+	-- 指针正指着某一项时，刷新后指针移动之前不再按位置重新选中：原位置上换上来的可能是另一项（见上），按位置选中会把它当成刚移上去而预览
+	if self.mouse_hovered_index then self.hover_hold = true end
 	self:update_content_dimensions()
 	self:reset_navigation()
 
@@ -926,6 +934,7 @@ end
 
 function Menu:on_global_mouse_move()
 	self.mouse_nav = true
+	self.hover_hold = false
 	if self.drag_last_y then
 		self.is_dragging = self.is_dragging or math.abs(cursor.y - self.drag_last_y) >= 10
 		if self.is_dragging then
@@ -1771,7 +1780,7 @@ function Menu:render()
 			}
 
 			-- Select hovered item
-			if is_current and self.mouse_nav
+			if is_current and self.mouse_nav and not self.hover_hold -- 刷新菜单项后指针没动时不按位置重新选中，见 Menu:update
 				and (submenu_is_hovered or get_point_to_rectangle_proximity(cursor, item_rect_hitbox) <= 0) then
 				self.mouse_hovered_index = index
 				-- Do not select items if cursor is moving towards a submenu
@@ -2183,8 +2192,10 @@ function Menu:render()
 	-- 2026-12-27 patch: 焦点项（当前这一级选中的项：键盘选中或鼠标悬停，换项时 mouse_nav 也会写 selected_index）变化时触发 root.on_focus：
 	--   该项有 preview 命令就执行它（悬停预览），否则执行 on_focus 本身（取消预览）。放在 render 末尾，鼠标快速划过多项时自然按帧节流。
 	local index = self.current.selected_index
-	local item = index and self.current.items[index]
-	if item ~= self.focus_item and not self.is_closing then
+	local item, focused = index and self.current.items[index], self.focus_item
+	-- 刷新菜单项后，选中的还是同一项（按命令值认）时不算换项，不重复预览
+	local same_item = item and focused and item.value ~= nil and item.value == focused.value
+	if item ~= focused and not same_item and not self.is_closing then
 		self.focus_item = item
 		if self.root.on_focus then
 			self:command_or_event(item and item.preview or self.root.on_focus, {},
