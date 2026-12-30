@@ -177,7 +177,7 @@ end
 -- 把这一帧登记的底板交给着色器；一个都没登记就关掉着色器
 function Glass.flush()
 	local rects, owners = g.rects, g.owners
-	-- 每个元素这一帧登记的底板里最大的不透明度（看门狗用）
+	-- 每个元素这一帧登记的底板里最大的淡入淡出不透明度（看门狗用）
 	local owner_a = {}
 	for i = 1, #rects do
 		local o, a = rects[i][9], rects[i][5]
@@ -190,7 +190,8 @@ function Glass.flush()
 	for i = 1, #rects do
 		local r = rects[i]
 		-- 不透明度按 %.2f 提交；< 0.005 会写成 0.00（完全透明），同样视为不可见
-		if (r[5] or 0) >= 0.005 and r[3] > 0 and r[4] > 0 then vis[#vis + 1] = r end
+		-- 透明度调到 100%（>= 0.995）的底板同样不提交
+		if (r[5] or 0) >= 0.005 and (r[13] or 0) < 0.995 and r[3] > 0 and r[4] > 0 then vis[#vis + 1] = r end
 	end
 	rects = vis
 	if #rects == 0 then
@@ -240,7 +241,11 @@ function Glass.flush()
 		else
 			raw[p .. 'k'] = (r[10] or (not r[8] and not r[6])) and 2 or (r[6] and 1 or 0)
 		end
-		raw[p .. 'g'] = r[8] and 1 or 0 -- 相邻底板融合候选（顶栏小底板）
+		-- 融合候选标志 × 2 + 透明度设置 + 玻璃效果强度 × 0.004（着色器里拆开：值 >= 1.5 是候选，小数部分见 liquid-glass.glsl 的 lg_unpack_t / lg_unpack_e）
+	--   透明度两位小数、强度 1% 一档；透明度最多 0.99，加上 0.004 不会越过 1.5
+	--   （透明度在这里取整到 0.01：着色器拆包时只认两位小数，第三位有数的话会被当成强度，比如 0.252 会拆成强度 50%）
+	raw[p .. 'g'] = (r[8] and 2 or 0) + math.floor(math.max(0, math.min(0.99, r[13] or 0)) * 100 + 0.5) / 100
+		+ math.max(0, math.min(1, r[14] or 1)) * 0.004
 		-- 2026-12-26: 被压暗的上一级菜单（只在液态风格用着色器按比例压暗玻璃合成结果；其余底板 0）
 		raw[p .. 'd'] = math.max(0, math.min(1, r[11] or 0))
 		if r[8] then
@@ -345,13 +350,14 @@ end
 
 -- 这块底板能不能交给着色器（槽位没满）；band = true 是标题栏那种顶部小底板（参与定横带和布局倍率），
 -- 否则是菜单这类面板（进窗口包围盒）。radius = 圆角半径（像素）
-local function register(ax, ay, bx, by, visibility, band, milky, radius, owner, panel, dim, stats_panel)
+local function register(ax, ay, bx, by, visibility, band, milky, radius, owner, panel, dim, stats_panel, trans, effect)
 	local w, h = bx - ax, by - ay
 	local rects = g.rects
 	if #rects >= Glass.SLOTS then return false end
-	-- {x, y, w, h, 不透明度, 奶灰材质, 圆角像素, 顶栏区, 所属元素, 按面板材质画, 压暗比例, 统计页专用底板参数}
+	-- {x, y, w, h, 不透明度, 奶灰材质, 圆角像素, 顶栏区, 所属元素, 按面板材质画, 压暗比例, 统计页专用底板参数,
+	--   透明度设置的值 trans（0 = 不透明，1 = 完全透明；淡入淡出不乘进去，看门狗和着色器各取各的），玻璃效果强度 effect（1 = 完整）}
 	rects[#rects + 1] = {ax, ay, w, h, math.max(0, math.min(1, visibility)), milky and true or false,
-		math.min(radius, w / 2, h / 2), band or nil, owner, panel or nil, dim or nil, stats_panel or nil}
+		math.min(radius, w / 2, h / 2), band or nil, owner, panel or nil, dim or nil, stats_panel or nil, trans, effect}
 	return true
 end
 
@@ -574,8 +580,13 @@ end
 function Glass.plate(ass, ax, ay, bx, by, visibility, o)
 	local w, h = bx - ax, by - ay
 	if visibility <= 0 or w <= 0 or h <= 0 then return false end
+	-- 2026-12-29: o.trans = 「界面」菜单的透明度（0 = 不透明，0.5 = 默认的玻璃，1 = 完全透明），原样交给着色器：
+	--   液态风格下着色器按它掺纯色 / 让玻璃消失；经典风格下着色器只在大于 0.5 的部分让底板消失，
+	--   往不透明调时变的是 ASS 填充（fill，由 main.lua 的 update_config 按比例放大）
+	-- o.effect = 「界面」菜单的玻璃效果强度（0 ~ 1，默认 1）
 	local real = Glass.available() and register(ax, ay, bx, by, visibility, o.band == true, o.material == 'milky',
-		o.radius or (o.corner or 0.5) * h, o.owner, o.panel == true, o.dim, o.stats_panel)
+		o.radius or (o.corner or 0.5) * h, o.owner, o.panel == true, o.dim, o.stats_panel, o.trans or 0.5, -- 没指定透明度的底板按默认玻璃（0.5，同 main.lua 的 UI_GLASS）
+		o.effect or 1)
 	if real and o.owner then
 		local owners = g.owners
 		if not itable_index_of(owners, o.owner) then owners[#owners + 1] = o.owner end

@@ -658,10 +658,12 @@ do
 	-- 2026-12-27: 同样每次刷新「字幕」子菜单（当前值/勾选态），并保留旧菜单项的匹配逻辑。
 	local function refresh_dynamic_menu_items(items)
 		if get_glass_menu_items then
-			local submenu = {title = '玻璃风格', items = get_glass_menu_items()}
+			-- 2026-12-29: 「玻璃风格」并入「界面」菜单（字体大小、透明度滑动条、玻璃风格）
+			local submenu = {title = get_ui_menu_items and '界面' or '玻璃风格',
+				items = get_ui_menu_items and get_ui_menu_items() or get_glass_menu_items()}
 			local replaced = false
 			for i, item in ipairs(items) do
-				if item.title == '玻璃风格' then
+				if item.title == '玻璃风格' or item.title == '界面' then
 					items[i] = submenu
 					replaced = true
 					break

@@ -372,6 +372,7 @@ function Menu:update_content_dimensions()
 	-- 以及它们之间的 item_padding 间距；再留一点余量（字号的 10%，至少 2px），避免描边光晕 / 字距误差导致截断。
 	-- 文字宽度由 lib/text.lua 的 text_width 逐个字符按实际字体渲染宽度测量（非按字符数估算）。
 	local text_safety = math.max(2, round(self.font_size * 0.1))
+	self.slider_track_width = round(110 * (state.menu_scale or state.scale)) -- 滑动条（item.slider）的轨道长度
 	local title_opts = {size = self.font_size, italic = false, bold = true}
 	local hint_opts = {size = self.font_size_hint}
 
@@ -395,6 +396,7 @@ function Menu:update_content_dimensions()
 			-- 与 render 对应：标题从 content_ax 起，提示靠右到 content_bx；有图标时 content_bx 再让出图标和间距。
 			-- 标题 + 提示之间、提示左侧（没有标题时）各留一个 item_padding（render 的 clip 也按这个间距留白）。
 			local required = 2 * self.item_padding + item_title_width + item_hint_width
+			if item.slider then required = required + self.slider_track_width + self.item_padding end -- 滑动条的轨道
 			if item_hint_width > 0 then required = required + self.item_padding end
 			if icon_width > 0 then
 				required = required + icon_width + self.item_padding
@@ -422,6 +424,12 @@ function Menu:update_content_dimensions()
 		end
 
 		menu.max_width = max_width
+		-- 滑动条的轨道左端对齐：同一面板里取各滑动条标题的最大宽度（见 render）
+		local slider_title_w = 0
+		for _, item in ipairs(menu.items) do
+			if item.slider then slider_title_w = math.max(slider_title_w, item.title_width) end
+		end
+		menu.slider_title_w = slider_title_w
 	end
 
 	self:update_dimensions()
@@ -911,7 +919,8 @@ function Menu:move_selected_item_by(delta)
 	end
 end
 
-function Menu:on_display() self.widths = nil; self:update_dimensions() end
+-- 2026-12-29: 按钮大小 / 窗口变化时字号和行高也重算（原来只重算宽度），「界面」菜单里拖动菜单大小时菜单实时变化
+function Menu:on_display() self.widths = nil; self:update_content_dimensions() end
 function Menu:on_prop_fullormaxed() self.widths = nil; self:update_content_dimensions() end -- 画面变了，宽度重新算
 function Menu:on_options() self.widths = nil; self:update_content_dimensions() end
 
@@ -924,8 +933,45 @@ function Menu:handle_cursor_down()
 	end
 end
 
+-- 拖动中的滑动条按指针位置取值（轨道两端取最近一次渲染记下的 self.slider_ax / slider_bx）
+function Menu:slide_update(menu, index)
+	local item = menu.items[index]
+	if not item or not item.slider then return end
+	local length = self.slider_bx - self.slider_ax
+	local ratio
+	-- 2026-12-29: 拖动期间按「相对按下时的位移」取值：拖「菜单栏大小」时面板跟着变大，轨道的位置和长度都会变，
+	-- 按指针的绝对位置取值的话数值会自己漂移、滑块也追不上指针
+	if self.slider_drag and self.slider_drag.len0 then
+		local drag = self.slider_drag
+		ratio = drag.ratio0 + (cursor.x - drag.x0) / drag.len0
+	end
+	ratio = length > 0 and clamp(0, ratio or (cursor.x - self.slider_ax) / length, 1) or 0
+	local spec = item.slider
+	self:slide_set(menu, index, spec.min + (spec.max - spec.min) * ratio)
+end
+
+---@param index integer
+---@param value number
+function Menu:slide_set(menu, index, value)
+	local item = menu.items[index]
+	local spec = item and item.slider
+	if not spec then return end
+	local step = spec.step or 0.01
+	local new_value = round(clamp(spec.min, value, spec.max) / step) * step
+	new_value = tonumber(string.format('%g', new_value))
+	if new_value ~= spec.value then
+		spec.value = new_value
+		item.hint = spec.format and spec.format(new_value) or tostring(round(new_value * 100)) .. '%'
+		item.ass_safe_hint = nil
+		item.hint_width = math.max(item.hint_width or 0, text_width(item.hint, {size = self.font_size_hint}))
+		if item.on_slide then item.on_slide(new_value) end
+	end
+	request_render()
+end
+
 ---@param shortcut? Shortcut
 function Menu:handle_cursor_up(shortcut)
+	self.slider_drag = nil -- 滑动条：松开鼠标结束拖动
 	if self.proximity_raw <= -self.padding and self.drag_last_y and not self.is_dragging
 	and self.mouse_hovered_index == self.current.selected_index then
 		self:activate_selected_item(shortcut, true)
@@ -1525,6 +1571,8 @@ function Menu:handle_shortcut(shortcut, info)
 		else
 			self:close()
 		end
+	elseif (id == 'left' or id == 'right') and selected_item and selected_item.slider then -- 键盘微调滑动条
+		self:slide_set(menu, selected_index, selected_item.slider.value + (id == 'right' and 1 or -1) * (selected_item.slider.step or 0.01))
 	elseif id == 'left' and menu.parent_menu then
 		self:back()
 	elseif key == 'bs' then
@@ -1640,6 +1688,7 @@ function Menu:render()
 	local glass_opts = {
 		material = 'dark', radius = round(10 * glass_scale), -- 圆角 10 × 标题栏倍率 px
 		fill = Glass.fill_k(config.opacity.menu), scale = state.menu_scale or state.scale,
+		trans = glass_trans('menu'), effect = glass_effect('menu'), -- 「界面」菜单的透明度、玻璃效果强度（0.5 / 1 = 默认的玻璃）
 		edge = math.max(0, math.min(2, config.opacity.top_bar_border / 0.5)), owner = self,
 	}
 	local halo = 1.6 * glass_scale
@@ -1702,14 +1751,14 @@ function Menu:render()
 			-- 玻璃的折射 / 高光 / 斜面 / 透光都不变
 			local plate_opts = glass_opts
 			if dim > 0 then
+				-- 被压暗的这一级另建选项表：带上同一套底板参数（含 trans，菜单透明度对每一级都生效），再加压暗
+				plate_opts = {}
+				for k, v in pairs(glass_opts) do plate_opts[k] = v end
 				if Glass.get_style() == 'liquid' then
 					-- 只有着色器按比例压暗，不设 veil：液态真模糊底板不叠 ASS 暗色罩
-					plate_opts = {material = 'dark', radius = glass_opts.radius, fill = glass_opts.fill,
-						scale = glass_opts.scale, edge = glass_opts.edge, owner = self, dim = DIM_LIQUID_SCALE * dim}
+					plate_opts.dim = DIM_LIQUID_SCALE * dim
 				else
-					plate_opts = {material = 'dark', radius = glass_opts.radius, fill = glass_opts.fill,
-						scale = glass_opts.scale, edge = glass_opts.edge, owner = self, veil = true,
-						veil_alpha = Glass.dim_veil_alpha(glass_opts.fill, DIM_CLASSIC_REL, dim)}
+					plate_opts.veil, plate_opts.veil_alpha = true, Glass.dim_veil_alpha(glass_opts.fill, DIM_CLASSIC_REL, dim)
 				end
 			end
 			Glass.plate(ass, bg_rect.ax, bg_rect.ay, bg_rect.bx, bg_rect.by, self.opacity, plate_opts)
@@ -1803,7 +1852,8 @@ function Menu:render()
 				and (submenu_is_hovered or get_point_to_rectangle_proximity(cursor, item_rect_hitbox) <= 0) then
 				self.mouse_hovered_index = index
 				-- Do not select items if cursor is moving towards a submenu
-				if item.selectable ~= false and (not submenu_rect or not cursor:direction_to_rectangle_distance(submenu_rect)) then
+				if item.selectable ~= false and (not self.slider_drag or index == self.slider_drag.index) -- 拖动滑动条期间选中行不跳到别的行
+					and (not submenu_rect or not cursor:direction_to_rectangle_distance(submenu_rect)) then
 					menu.selected_index = index
 					if not is_selected then
 						is_selected = true
@@ -1978,6 +2028,31 @@ function Menu:render()
 					clip = clip,
 				}, 0.5 * menu_opacity, item.active))
 			end
+
+				-- 滑动条（item.slider = {min, max, step, value}）：标题在左、数值在右，中间是轨道；按住拖动改值，
+				-- 每变一次就执行 item.on_slide(新值)。拖动中每次渲染都按指针位置重算（见 slide_update）
+				if item.slider then
+					local cy = item_center_y
+					local sax = content_ax + (menu.slider_title_w or item.title_width) + self.item_padding * 2
+					local sbx = math.max(sax + 20, content_bx - item.hint_width - self.item_padding * 2)
+					local spec = item.slider
+					local ratio = clamp(0, (spec.value - spec.min) / (spec.max - spec.min), 1)
+					local bar_h = math.max(1, round(self.font_size * 0.08))
+					ass:rect(sax, cy - bar_h, sbx, cy + bar_h, {color = fg, opacity = 0.22 * menu_opacity, clip = item_clip})
+					ass:rect(sax, cy - bar_h, sax + (sbx - sax) * ratio, cy + bar_h, {color = fg, opacity = 0.75 * menu_opacity, clip = item_clip})
+					ass:circle(sax + (sbx - sax) * ratio, cy, math.max(3, round(self.font_size * 0.22)), {color = fg, opacity = menu_opacity, clip = item_clip})
+					self.slider_ax, self.slider_bx = sax, sbx
+					if self.slider_drag and self.slider_drag.menu == menu and self.slider_drag.index == index then
+						self:slide_update(menu, index)
+					end
+					cursor:zone('primary_down', {ax = sax - self.item_padding, ay = item_ay, bx = sbx + self.item_padding, by = item_by},
+						self:create_action(function()
+							self.slider_drag = {menu = menu, index = index, x0 = cursor.x,
+								len0 = math.max(self.slider_bx - self.slider_ax, 1),
+								ratio0 = clamp(0, (cursor.x - self.slider_ax) / math.max(self.slider_bx - self.slider_ax, 1), 1)}
+							self:slide_update(menu, index)
+						end))
+				end
 
 			-- Title
 			if item.title then
@@ -2176,7 +2251,8 @@ function Menu:render()
 
 	-- 光标落在整串菜单的哪一级上（pos：0 = 当前这一级，-1 = 它左边的一级……；nil = 不在任何一级上）
 	hover_pos = nil
-	if self.mouse_nav then
+	if self.slider_drag then hover_pos = 0 -- 2026-12-29: 拖动滑动条期间（比如拖「菜单栏大小」时面板跟着变大，指针下面的行会变）始终当作停在当前这一级
+	elseif self.mouse_nav then
 		local m, px, p = self.current, self.ax, 0
 		while m do
 			local title = (m.is_root and m.title or m.search) and self.scroll_step or 0

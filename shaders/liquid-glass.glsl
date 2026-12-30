@@ -803,6 +803,33 @@ float lg_sdf_a(vec2 p, out float a, out float kind, out float rad, out float cy)
     return d;
 }
 
+// 2026-12-29: 经典风格用。同 lg_sdf_a，另外带出最近那块底板的透明度设置（lg_Ng，原值）和矩形范围。
+float lg_sdf_t(vec2 p, out float a, out float kind, out float rad, out float cy, out float gp, out vec4 fr) {
+    float d = 1e6, kd;
+    a = 1.0;
+    kind = 0.0;
+    rad = 1.0;
+    cy = 0.0;
+    if (lg_0w > 0.0) { kd = lg_box(p, lg_0x, lg_0y, lg_0w, lg_0h, lg_0r); if (kd < d) { d = kd; a = lg_0a; kind = lg_0k; gp = lg_0g; fr = vec4(lg_0x, lg_0y, lg_0w, lg_0h); rad = 0.5 * lg_0h * HOOKED_size.y; cy = (lg_0y + 0.5 * lg_0h) * HOOKED_size.y; } }
+    if (lg_1w > 0.0) { kd = lg_box(p, lg_1x, lg_1y, lg_1w, lg_1h, lg_1r); if (kd < d) { d = kd; a = lg_1a; kind = lg_1k; gp = lg_1g; fr = vec4(lg_1x, lg_1y, lg_1w, lg_1h); rad = 0.5 * lg_1h * HOOKED_size.y; cy = (lg_1y + 0.5 * lg_1h) * HOOKED_size.y; } }
+    if (lg_2w > 0.0) { kd = lg_box(p, lg_2x, lg_2y, lg_2w, lg_2h, lg_2r); if (kd < d) { d = kd; a = lg_2a; kind = lg_2k; gp = lg_2g; fr = vec4(lg_2x, lg_2y, lg_2w, lg_2h); rad = 0.5 * lg_2h * HOOKED_size.y; cy = (lg_2y + 0.5 * lg_2h) * HOOKED_size.y; } }
+    if (lg_3w > 0.0) { kd = lg_box(p, lg_3x, lg_3y, lg_3w, lg_3h, lg_3r); if (kd < d) { d = kd; a = lg_3a; kind = lg_3k; gp = lg_3g; fr = vec4(lg_3x, lg_3y, lg_3w, lg_3h); rad = 0.5 * lg_3h * HOOKED_size.y; cy = (lg_3y + 0.5 * lg_3h) * HOOKED_size.y; } }
+    if (lg_4w > 0.0) { kd = lg_box(p, lg_4x, lg_4y, lg_4w, lg_4h, lg_4r); if (kd < d) { d = kd; a = lg_4a; kind = lg_4k; gp = lg_4g; fr = vec4(lg_4x, lg_4y, lg_4w, lg_4h); rad = 0.5 * lg_4h * HOOKED_size.y; cy = (lg_4y + 0.5 * lg_4h) * HOOKED_size.y; } }
+    if (lg_5w > 0.0) { kd = lg_box(p, lg_5x, lg_5y, lg_5w, lg_5h, lg_5r); if (kd < d) { d = kd; a = lg_5a; kind = lg_5k; gp = lg_5g; fr = vec4(lg_5x, lg_5y, lg_5w, lg_5h); rad = 0.5 * lg_5h * HOOKED_size.y; cy = (lg_5y + 0.5 * lg_5h) * HOOKED_size.y; } }
+    if (lg_6w > 0.0) { kd = lg_box(p, lg_6x, lg_6y, lg_6w, lg_6h, lg_6r); if (kd < d) { d = kd; a = lg_6a; kind = lg_6k; gp = lg_6g; fr = vec4(lg_6x, lg_6y, lg_6w, lg_6h); rad = 0.5 * lg_6h * HOOKED_size.y; cy = (lg_6y + 0.5 * lg_6h) * HOOKED_size.y; } }
+    if (lg_7w > 0.0) { kd = lg_box(p, lg_7x, lg_7y, lg_7w, lg_7h, lg_7r); if (kd < d) { d = kd; a = lg_7a; kind = lg_7k; gp = lg_7g; fr = vec4(lg_7x, lg_7y, lg_7w, lg_7h); rad = 0.5 * lg_7h * HOOKED_size.y; cy = (lg_7y + 0.5 * lg_7h) * HOOKED_size.y; } }
+    if (lg_8w > 0.0) { kd = lg_box(p, lg_8x, lg_8y, lg_8w, lg_8h, lg_8r); if (kd < d) { d = kd; a = lg_8a; kind = lg_8k; gp = lg_8g; fr = vec4(lg_8x, lg_8y, lg_8w, lg_8h); rad = 0.5 * lg_8h * HOOKED_size.y; cy = (lg_8y + 0.5 * lg_8h) * HOOKED_size.y; } }
+    if (lg_9w > 0.0) { kd = lg_box(p, lg_9x, lg_9y, lg_9w, lg_9h, lg_9r); if (kd < d) { d = kd; a = lg_9a; kind = lg_9k; gp = lg_9g; fr = vec4(lg_9x, lg_9y, lg_9w, lg_9h); rad = 0.5 * lg_9h * HOOKED_size.y; cy = (lg_9y + 0.5 * lg_9h) * HOOKED_size.y; } }
+    if (lg_10w > 0.0) { kd = lg_box(p, lg_10x, lg_10y, lg_10w, lg_10h, lg_10r); if (kd < d) { d = kd; a = lg_10a; kind = lg_10k; gp = lg_10g; fr = vec4(lg_10x, lg_10y, lg_10w, lg_10h); rad = 0.5 * lg_10h * HOOKED_size.y; cy = (lg_10y + 0.5 * lg_10h) * HOOKED_size.y; } }
+    if (lg_11w > 0.0) { kd = lg_box(p, lg_11x, lg_11y, lg_11w, lg_11h, lg_11r); if (kd < d) { d = kd; a = lg_11a; kind = lg_11k; gp = lg_11g; fr = vec4(lg_11x, lg_11y, lg_11w, lg_11h); rad = 0.5 * lg_11h * HOOKED_size.y; cy = (lg_11y + 0.5 * lg_11h) * HOOKED_size.y; } }
+    if (lg_12w > 0.0) { kd = lg_box(p, lg_12x, lg_12y, lg_12w, lg_12h, lg_12r); if (kd < d) { d = kd; a = lg_12a; kind = lg_12k; gp = lg_12g; fr = vec4(lg_12x, lg_12y, lg_12w, lg_12h); rad = 0.5 * lg_12h * HOOKED_size.y; cy = (lg_12y + 0.5 * lg_12h) * HOOKED_size.y; } }
+    if (lg_13w > 0.0) { kd = lg_box(p, lg_13x, lg_13y, lg_13w, lg_13h, lg_13r); if (kd < d) { d = kd; a = lg_13a; kind = lg_13k; gp = lg_13g; fr = vec4(lg_13x, lg_13y, lg_13w, lg_13h); rad = 0.5 * lg_13h * HOOKED_size.y; cy = (lg_13y + 0.5 * lg_13h) * HOOKED_size.y; } }
+    if (lg_14w > 0.0) { kd = lg_box(p, lg_14x, lg_14y, lg_14w, lg_14h, lg_14r); if (kd < d) { d = kd; a = lg_14a; kind = lg_14k; gp = lg_14g; fr = vec4(lg_14x, lg_14y, lg_14w, lg_14h); rad = 0.5 * lg_14h * HOOKED_size.y; cy = (lg_14y + 0.5 * lg_14h) * HOOKED_size.y; } }
+    if (lg_15w > 0.0) { kd = lg_box(p, lg_15x, lg_15y, lg_15w, lg_15h, lg_15r); if (kd < d) { d = kd; a = lg_15a; kind = lg_15k; gp = lg_15g; fr = vec4(lg_15x, lg_15y, lg_15w, lg_15h); rad = 0.5 * lg_15h * HOOKED_size.y; cy = (lg_15y + 0.5 * lg_15h) * HOOKED_size.y; } }
+    // 一块底板都没有时 gp / fr 保持调用方给的初值
+    return d;
+}
+
 float lg_sdf(vec2 p) {
     float a, kind, rad, cy;
     return lg_sdf_a(p, a, kind, rad, cy);
@@ -825,6 +852,25 @@ float lg_liq_menu(float k) {
 }
 
 // liquid 风格的表面：距离、不透明度、菜单权重、边缘斜面宽度（bezel）、内面中心的位移。
+// LG_GLASS_AT：「界面」菜单透明度滑条上等于现在这副玻璃效果的位置（0.50；0 = 纯色不透明，1 = 完全透明），
+// 与 scripts/ui_glass/main.lua 的 UI_GLASS 保持一致。
+const float LG_GLASS_AT = 0.5;
+// 最透时玻璃还保留的比例（底板变得很淡，但不消失）
+const float LG_GLASS_MIN = 0.1;
+// lg_Ng = 融合标志 × 2 + 透明度 t（0.00 ~ 1.00，lua 侧写入，见 lib/glass.lua）+ 玻璃效果强度 × 0.004：
+//   两个设置都是 1% 一档，t 取到小数点后两位就是透明度，余下的除以 0.004 是玻璃效果强度（0.00 ~ 1.00）
+float lg_unpack_g(float gpack) { return clamp(gpack - 2.0 * floor(gpack * 0.5), 0.0, 1.0); }
+float lg_unpack_t(float gpack) { return floor(lg_unpack_g(gpack) * 100.0 + 0.5) * 0.01; }
+float lg_unpack_e(float gpack) { return clamp(floor((lg_unpack_g(gpack) - lg_unpack_t(gpack)) / 0.004 * 100.0 + 0.5) * 0.01, 0.0, 1.0); }
+// 透明的那一半（透明度 50% ~ 100%）：玻璃保留多少。线性变淡时前大半段看起来几乎不变（高光线淡一点不显眼），
+// 所以按 1.8 次幂曲线走：刚离开 50% 就明显变淡，越往后越慢，最后停在 LG_GLASS_MIN。
+float lg_glass_keep(float transparency) {
+    float seen = clamp((transparency - LG_GLASS_AT) / (1.0 - LG_GLASS_AT), 0.0, 1.0); // 0 = 默认玻璃，1 = 最透
+    float left = clamp((1.0 - seen - LG_GLASS_MIN) / (1.0 - LG_GLASS_MIN), 0.0, 1.0); // 1 = 默认玻璃，0 = 最透
+    return LG_GLASS_MIN + (1.0 - LG_GLASS_MIN) * pow(left, 1.8);
+}
+// 不透明的那一半（透明度 0 ~ 50%）：底板换成纯色的比例
+float lg_plate_solid(float transparency) { return clamp(1.0 - transparency / LG_GLASS_AT, 0.0, 1.0); }
 // lg_liq_box / lg_liq_accum / lg_liq_surface 取自 MajorVon/mpv-liquid-glass
 // (src/scripts/liquid_glass/glass/liquid-glass.glsl，LGPL-2.1) 的 mzg_box / mzg_accum / mzg_surface，
 // 改动：矩形从 4 个扩到本项目的 16 个槽位（lg_N，坐标仍是 OUTPUT 的比例），
@@ -833,10 +879,13 @@ struct LgSurf {
     float distance_px;
     vec4 material;   // x = opacity during fades, y = menu weight, z = bezel width, w = dim (parent menu)
     vec2 body_ray;   // displacement on the shallow inner face, in picture pixels
+    float solid;     // 2026-12-29: 透明度设置里的「不透明」部分（0 = 玻璃，1 = 纯色底板）
+    float vis;       // 2026-12-30: 这块底板自己的淡入淡出（material.x 里还乘着透明度和玻璃效果强度，纯色不跟它们走）
+    vec4 frame;      // 这块底板的 x, y, w, h（OUTPUT 的比例），纯色取自它范围内的平均颜色
     float stats;     // 1 = 统计页专用底板（轻模糊 + 饱和度 + 白色竖向渐变），其余底板 0
 };
 
-LgSurf lg_liq_box(vec2 p, float x, float y, float w, float h, float r, float alpha, float menu, float dim, float stats) {
+LgSurf lg_liq_box(vec2 p, float x, float y, float w, float h, float r, float alpha, float menu, float dim, float stats, float gpack) {
     vec2 half_size = 0.5 * vec2(w, h) * HOOKED_size;
     float short_half = min(half_size.x, half_size.y);
     float rad = min(r * HOOKED_size.y, short_half);
@@ -847,7 +896,13 @@ LgSurf lg_liq_box(vec2 p, float x, float y, float w, float h, float r, float alp
     float gain = min(0.025, 0.18 * rad / max(max(half_size.x, half_size.y), 1.0));
     LgSurf s;
     s.distance_px = distance_px;
-    s.material = vec4(alpha, menu, bezel, dim);
+    float transparency = lg_unpack_t(gpack);
+    s.material = vec4(alpha * lg_glass_keep(transparency) * lg_unpack_e(gpack), menu, bezel, dim);
+    s.solid = lg_plate_solid(transparency);
+    s.vis = alpha;
+    // lg_Ng = 融合标志 × 2 + 透明度 t（0.00 ~ 1.00，lua 侧写入，见 lib/glass.lua）：t <= 0.5 时往底板里掺纯色，
+    // t > 0.5 时玻璃按曲线变淡；另加玻璃效果强度（「界面」菜单的滑动条，乘在材质上：模糊、折射、提亮、高光一起变弱）
+    s.frame = vec4(x, y, w, h);
     s.body_ray = to_center * gain;
     s.stats = stats;
     return s;
@@ -860,6 +915,9 @@ void lg_liq_accum(LgSurf box, float merged, float k_merge, inout LgSurf group, i
         group.material = mix(box.material, group.material, weight);
         group.body_ray = mix(box.body_ray, group.body_ray, weight);
         group.stats = mix(box.stats, group.stats, weight);
+        group.solid = mix(box.solid, group.solid, weight);
+        group.vis = mix(box.vis, group.vis, weight);
+        group.frame = mix(box.frame, group.frame, weight);
         group.distance_px = lg_smin(group.distance_px, box.distance_px, k_merge);
     } else if (box.distance_px < single.distance_px) {
         single = box;
@@ -870,24 +928,25 @@ void lg_liq_accum(LgSurf box, float merged, float k_merge, inout LgSurf group, i
 // 距离靠近时属性按邻近程度混合；其余底板各算各的。classic 风格不走这里（见 lg_sdf_a）。
 LgSurf lg_liq_surface(vec2 p) {
     LgSurf group; group.distance_px = 1e6; group.material = vec4(0.0); group.body_ray = vec2(0.0); group.stats = 0.0;
+    group.solid = 0.0; group.frame = vec4(0.0); group.vis = 0.0;
     LgSurf single = group;
     float km = 22.0 * lg_u;
-    if (lg_0w > 0.0) lg_liq_accum(lg_liq_box(p, lg_0x, lg_0y, lg_0w, lg_0h, lg_0r, lg_0a, lg_liq_menu(lg_0k), lg_0d, lg_0k > 2.5 ? 1.0 : 0.0), lg_0g, km, group, single);
-    if (lg_1w > 0.0) lg_liq_accum(lg_liq_box(p, lg_1x, lg_1y, lg_1w, lg_1h, lg_1r, lg_1a, lg_liq_menu(lg_1k), lg_1d, lg_1k > 2.5 ? 1.0 : 0.0), lg_1g, km, group, single);
-    if (lg_2w > 0.0) lg_liq_accum(lg_liq_box(p, lg_2x, lg_2y, lg_2w, lg_2h, lg_2r, lg_2a, lg_liq_menu(lg_2k), lg_2d, lg_2k > 2.5 ? 1.0 : 0.0), lg_2g, km, group, single);
-    if (lg_3w > 0.0) lg_liq_accum(lg_liq_box(p, lg_3x, lg_3y, lg_3w, lg_3h, lg_3r, lg_3a, lg_liq_menu(lg_3k), lg_3d, lg_3k > 2.5 ? 1.0 : 0.0), lg_3g, km, group, single);
-    if (lg_4w > 0.0) lg_liq_accum(lg_liq_box(p, lg_4x, lg_4y, lg_4w, lg_4h, lg_4r, lg_4a, lg_liq_menu(lg_4k), lg_4d, lg_4k > 2.5 ? 1.0 : 0.0), lg_4g, km, group, single);
-    if (lg_5w > 0.0) lg_liq_accum(lg_liq_box(p, lg_5x, lg_5y, lg_5w, lg_5h, lg_5r, lg_5a, lg_liq_menu(lg_5k), lg_5d, lg_5k > 2.5 ? 1.0 : 0.0), lg_5g, km, group, single);
-    if (lg_6w > 0.0) lg_liq_accum(lg_liq_box(p, lg_6x, lg_6y, lg_6w, lg_6h, lg_6r, lg_6a, lg_liq_menu(lg_6k), lg_6d, lg_6k > 2.5 ? 1.0 : 0.0), lg_6g, km, group, single);
-    if (lg_7w > 0.0) lg_liq_accum(lg_liq_box(p, lg_7x, lg_7y, lg_7w, lg_7h, lg_7r, lg_7a, lg_liq_menu(lg_7k), lg_7d, lg_7k > 2.5 ? 1.0 : 0.0), lg_7g, km, group, single);
-    if (lg_8w > 0.0) lg_liq_accum(lg_liq_box(p, lg_8x, lg_8y, lg_8w, lg_8h, lg_8r, lg_8a, lg_liq_menu(lg_8k), lg_8d, lg_8k > 2.5 ? 1.0 : 0.0), lg_8g, km, group, single);
-    if (lg_9w > 0.0) lg_liq_accum(lg_liq_box(p, lg_9x, lg_9y, lg_9w, lg_9h, lg_9r, lg_9a, lg_liq_menu(lg_9k), lg_9d, lg_9k > 2.5 ? 1.0 : 0.0), lg_9g, km, group, single);
-    if (lg_10w > 0.0) lg_liq_accum(lg_liq_box(p, lg_10x, lg_10y, lg_10w, lg_10h, lg_10r, lg_10a, lg_liq_menu(lg_10k), lg_10d, lg_10k > 2.5 ? 1.0 : 0.0), lg_10g, km, group, single);
-    if (lg_11w > 0.0) lg_liq_accum(lg_liq_box(p, lg_11x, lg_11y, lg_11w, lg_11h, lg_11r, lg_11a, lg_liq_menu(lg_11k), lg_11d, lg_11k > 2.5 ? 1.0 : 0.0), lg_11g, km, group, single);
-    if (lg_12w > 0.0) lg_liq_accum(lg_liq_box(p, lg_12x, lg_12y, lg_12w, lg_12h, lg_12r, lg_12a, lg_liq_menu(lg_12k), lg_12d, lg_12k > 2.5 ? 1.0 : 0.0), lg_12g, km, group, single);
-    if (lg_13w > 0.0) lg_liq_accum(lg_liq_box(p, lg_13x, lg_13y, lg_13w, lg_13h, lg_13r, lg_13a, lg_liq_menu(lg_13k), lg_13d, lg_13k > 2.5 ? 1.0 : 0.0), lg_13g, km, group, single);
-    if (lg_14w > 0.0) lg_liq_accum(lg_liq_box(p, lg_14x, lg_14y, lg_14w, lg_14h, lg_14r, lg_14a, lg_liq_menu(lg_14k), lg_14d, lg_14k > 2.5 ? 1.0 : 0.0), lg_14g, km, group, single);
-    if (lg_15w > 0.0) lg_liq_accum(lg_liq_box(p, lg_15x, lg_15y, lg_15w, lg_15h, lg_15r, lg_15a, lg_liq_menu(lg_15k), lg_15d, lg_15k > 2.5 ? 1.0 : 0.0), lg_15g, km, group, single);
+    if (lg_0w > 0.0) lg_liq_accum(lg_liq_box(p, lg_0x, lg_0y, lg_0w, lg_0h, lg_0r, lg_0a, lg_liq_menu(lg_0k), lg_0d, lg_0k > 2.5 ? 1.0 : 0.0, lg_0g), lg_0g, km, group, single);
+    if (lg_1w > 0.0) lg_liq_accum(lg_liq_box(p, lg_1x, lg_1y, lg_1w, lg_1h, lg_1r, lg_1a, lg_liq_menu(lg_1k), lg_1d, lg_1k > 2.5 ? 1.0 : 0.0, lg_1g), lg_1g, km, group, single);
+    if (lg_2w > 0.0) lg_liq_accum(lg_liq_box(p, lg_2x, lg_2y, lg_2w, lg_2h, lg_2r, lg_2a, lg_liq_menu(lg_2k), lg_2d, lg_2k > 2.5 ? 1.0 : 0.0, lg_2g), lg_2g, km, group, single);
+    if (lg_3w > 0.0) lg_liq_accum(lg_liq_box(p, lg_3x, lg_3y, lg_3w, lg_3h, lg_3r, lg_3a, lg_liq_menu(lg_3k), lg_3d, lg_3k > 2.5 ? 1.0 : 0.0, lg_3g), lg_3g, km, group, single);
+    if (lg_4w > 0.0) lg_liq_accum(lg_liq_box(p, lg_4x, lg_4y, lg_4w, lg_4h, lg_4r, lg_4a, lg_liq_menu(lg_4k), lg_4d, lg_4k > 2.5 ? 1.0 : 0.0, lg_4g), lg_4g, km, group, single);
+    if (lg_5w > 0.0) lg_liq_accum(lg_liq_box(p, lg_5x, lg_5y, lg_5w, lg_5h, lg_5r, lg_5a, lg_liq_menu(lg_5k), lg_5d, lg_5k > 2.5 ? 1.0 : 0.0, lg_5g), lg_5g, km, group, single);
+    if (lg_6w > 0.0) lg_liq_accum(lg_liq_box(p, lg_6x, lg_6y, lg_6w, lg_6h, lg_6r, lg_6a, lg_liq_menu(lg_6k), lg_6d, lg_6k > 2.5 ? 1.0 : 0.0, lg_6g), lg_6g, km, group, single);
+    if (lg_7w > 0.0) lg_liq_accum(lg_liq_box(p, lg_7x, lg_7y, lg_7w, lg_7h, lg_7r, lg_7a, lg_liq_menu(lg_7k), lg_7d, lg_7k > 2.5 ? 1.0 : 0.0, lg_7g), lg_7g, km, group, single);
+    if (lg_8w > 0.0) lg_liq_accum(lg_liq_box(p, lg_8x, lg_8y, lg_8w, lg_8h, lg_8r, lg_8a, lg_liq_menu(lg_8k), lg_8d, lg_8k > 2.5 ? 1.0 : 0.0, lg_8g), lg_8g, km, group, single);
+    if (lg_9w > 0.0) lg_liq_accum(lg_liq_box(p, lg_9x, lg_9y, lg_9w, lg_9h, lg_9r, lg_9a, lg_liq_menu(lg_9k), lg_9d, lg_9k > 2.5 ? 1.0 : 0.0, lg_9g), lg_9g, km, group, single);
+    if (lg_10w > 0.0) lg_liq_accum(lg_liq_box(p, lg_10x, lg_10y, lg_10w, lg_10h, lg_10r, lg_10a, lg_liq_menu(lg_10k), lg_10d, lg_10k > 2.5 ? 1.0 : 0.0, lg_10g), lg_10g, km, group, single);
+    if (lg_11w > 0.0) lg_liq_accum(lg_liq_box(p, lg_11x, lg_11y, lg_11w, lg_11h, lg_11r, lg_11a, lg_liq_menu(lg_11k), lg_11d, lg_11k > 2.5 ? 1.0 : 0.0, lg_11g), lg_11g, km, group, single);
+    if (lg_12w > 0.0) lg_liq_accum(lg_liq_box(p, lg_12x, lg_12y, lg_12w, lg_12h, lg_12r, lg_12a, lg_liq_menu(lg_12k), lg_12d, lg_12k > 2.5 ? 1.0 : 0.0, lg_12g), lg_12g, km, group, single);
+    if (lg_13w > 0.0) lg_liq_accum(lg_liq_box(p, lg_13x, lg_13y, lg_13w, lg_13h, lg_13r, lg_13a, lg_liq_menu(lg_13k), lg_13d, lg_13k > 2.5 ? 1.0 : 0.0, lg_13g), lg_13g, km, group, single);
+    if (lg_14w > 0.0) lg_liq_accum(lg_liq_box(p, lg_14x, lg_14y, lg_14w, lg_14h, lg_14r, lg_14a, lg_liq_menu(lg_14k), lg_14d, lg_14k > 2.5 ? 1.0 : 0.0, lg_14g), lg_14g, km, group, single);
+    if (lg_15w > 0.0) lg_liq_accum(lg_liq_box(p, lg_15x, lg_15y, lg_15w, lg_15h, lg_15r, lg_15a, lg_liq_menu(lg_15k), lg_15d, lg_15k > 2.5 ? 1.0 : 0.0, lg_15g), lg_15g, km, group, single);
     return group.distance_px < single.distance_px ? group : single;
 }
 
@@ -963,6 +1022,12 @@ vec3 lg_sp_blur_sample(vec2 q0, bool pq, float wn, float blur_px) {
     return sum * (1.0 / 6.1692);
 }
 
+// 2026-12-30: 「不透明」时底板的纯色：固定的中等灰（略偏蓝），所有底板都用它，不随画面变（2026-12-29 的版本
+// 取底板范围内画面的平均亮度，画面一换底板就跟着明暗变化，用户不要）。压在上面的字照旧是白色，不跟着变。
+vec3 lg_plate_flat() {
+    return vec3(0.255, 0.262, 0.28);
+}
+
 // 2026-12-26 liquid 风格的合成，移植自 MajorVon/mpv-liquid-glass（src/scripts/liquid_glass/glass/
 // liquid-glass.glsl，LGPL-2.1）composite 段里 mzg_soft = 0 的 Liquid 路径：斜面高度曲线（squircle + 圆
 // 透镜）求法线，按 Snell 折射（1.52）得到取景弯折，5 点取样做边缘抗锯齿，RGB 各错开一点做色散，
@@ -994,6 +1059,12 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
     // （classic 风格的投影保持原样）。
     if (d >= 0.5)
         return c;
+
+    // 2026-12-29: 透明度设置。fade = 淡入淡出；material.x = fade × 玻璃的份额（再乘透明度的变淡和玻璃效果强度）：
+    // 玻璃的各项效果（模糊、折射、提亮、边缘高光、斜面）都跟着 alpha 走，不透明的部分换成纯色（见下面 lg_plate_flat 一段）。
+    // 2026-12-30: 纯色的掺入比例只跟 fade 走——原来乘的是 material.x，玻璃效果强度调成 0 时透明度就不起作用了
+    float fade = surface.vis;
+    alpha *= 1.0 - clamp(surface.solid, 0.0, 1.0);
 
     float bezel = max(material.z * (1.0 + 0.35 * lg_lens) * (1.0 + 0.25 * menu), 0.5);
     float depth = max(-d, 0.0);
@@ -1056,13 +1127,13 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
                 vec2 qr = clamp((face + step_v * (1.0 - d_off)) / HOOKED_size, vec2(0.0), vec2(1.0));
                 vec2 qb = clamp((face + step_v * (1.0 + d_off)) / HOOKED_size, vec2(0.0), vec2(1.0));
                 vec3 sh = HOOKED_tex(qc).rgb, sr = HOOKED_tex(qr).rgb, sb = HOOKED_tex(qb).rgb;
-                g += wts[i] * vec3(mix(sr.r, LGC_tex(qr).r, 0.75 * lg_blur), mix(sh.g, LGC_tex(qc).g, 0.75 * lg_blur),
-                    mix(sb.b, LGC_tex(qb).b, 0.75 * lg_blur));
+                g += wts[i] * vec3(mix(sr.r, LGC_tex(qr).r, 0.75 * lg_blur * alpha), mix(sh.g, LGC_tex(qc).g, 0.75 * lg_blur * alpha),
+                    mix(sb.b, LGC_tex(qb).b, 0.75 * lg_blur * alpha));
             }
             if (pq) g = lg_in(g, wn);
         } else {
             vec3 sh = HOOKED_tex(q0).rgb, bl = LGC_tex(q0).rgb;
-            g = mix(sh, bl, 0.75 * lg_blur);
+            g = mix(sh, bl, 0.75 * lg_blur * alpha);
             if (pq) g = lg_in(g, wn);
         }
         if (sp > 0.001) g = mix(g, g_blur, sp);
@@ -1080,13 +1151,21 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
     // 鲜艳度：参考项目「液态」主题运行时下发的 vib 是 1.00（clear / regular 都是），不额外加饱和；
     // 统计页专用底板改用 lg_sp_sat（默认 1.2，对应预览 saturate(1.2)）。
     float l = dot(g, luma);
-    g = clamp(mix(vec3(l), g, mix(lg_vib, lg_sp_sat, sp)), 0.0, 1.0);
+    g = clamp(mix(vec3(l), g, mix(1.0, mix(lg_vib, lg_sp_sat, sp), alpha)), 0.0, 1.0);
 
     // Liquid 模式不加暗色罩层，只保留一点晶体般的提亮
     float under = dot(surround, luma);
     float under_c = clamp(under, 0.0, 1.0);
     if (lg_tone > 0.001) {
-        g = g + lg_tone * 0.048 * (1.0 - under_c * 0.72) * vec3(0.95, 0.98, 1.0);
+        g = g + lg_tone * 0.048 * (1.0 - under_c * 0.72) * alpha * vec3(0.95, 0.98, 1.0);
+    }
+    if (surface.solid > 0.001) {
+        vec3 plain = lg_plate_flat();
+        if (lg_tone > 0.001) {
+            float plain_l = clamp(dot(plain, luma), 0.0, 1.0);
+            plain += lg_tone * 0.048 * (1.0 - plain_l * 0.72) * vec3(0.95, 0.98, 1.0);
+        }
+        g = mix(g, clamp(plain, 0.0, 1.0), surface.solid * fade);
     }
 
     // 2026-12-26: 玻璃体不再叠暗色着色。参考项目「液态」主题（theme.lua registry liquid-glass）的
@@ -1101,7 +1180,7 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
         vec4 acc = LG_ACC_S_tex(clamp(p / HOOKED_size, vec2(0.0), vec2(1.0)));
         float drive = clamp(max(mix(acc.r, acc.g, 0.55), acc.r * 1.15), 0.0, 1.0);
         dim_amt = smoothstep(0.08, 0.85, drive);
-        g *= 1.0 - 0.38 * dim_amt;
+        g *= 1.0 - 0.38 * dim_amt * alpha;
     }
 
     // 2026-12-27: 统计页白色竖向渐变（.16 → .04@45% → .12，对应预览 ::before/背景叠层），
@@ -1158,11 +1237,15 @@ vec4 lg_liquid(vec4 c, vec2 p, bool pq, float wn) {
     // 底板（含高光线）不超过参考白（= OSD 白字锚点），画面里高于参考白的高光不会把底板顶得比白字亮
     g = min(g, vec3(1.0));
     // 自动压暗开启时：亮画面下把整块底板压在白字亮度以下
-    if (lg_autodim == 1) g = min(g, vec3(mix(1.0, 0.82, dim_amt)));
+    if (lg_autodim == 1) g = min(g, vec3(mix(2.0, 0.82, dim_amt * alpha)));
     // 2026-12-26: 被压暗的上一级菜单（lg_Nd = 压暗比例）：把玻璃合成结果（折射取景、边缘高光、斜面、
     // Fresnel、提亮）整体按比例变暗一点，玻璃质感原样保留；其余底板 lg_Nd = 0，像素不变。
-    if (plate_dim > 0.0) g *= 1.0 - plate_dim;
-    float m = clamp(0.5 - d, 0.0, 1.0) * lg_strength * alpha;
+    if (plate_dim > 0.0) g *= 1.0 - plate_dim * fade; // 纯色底板也一起压暗
+    // 2026-12-29: 透明度。alpha 只决定玻璃各项效果（模糊、折射、提亮、边缘高光、斜面）各占多少，这里不再乘它：
+    // alpha 变小 = 底板整体变透明（透过它看到的画面越来越接近没有底板时的原样），而不是只削弱玻璃的质感。
+    // 完全不透明（lg_liquid 里 solid = 1）时这里换成纯色，所以 m 同样不乘 alpha。
+    // alpha 小到没有登记底板时这段根本不会执行，所以不存在「效果全无但画面仍被改动」的情况。
+    float m = clamp(0.5 - d, 0.0, 1.0) * lg_strength;
     return vec4(mix(c.rgb, pq ? lg_out(g, wn) : g, m), c.a);
 }
 
@@ -1180,8 +1263,10 @@ vec4 hook() {
     float wn = max(lg_pq_nits(lg_white), 1e-6); // reference white in nits (PQ output only)
     if (lg_style == 1) return lg_liquid(c, p, pq, wn);
 
-    float alpha, kind, rad, cy;
-    float d = lg_sdf_a(p, alpha, kind, rad, cy);
+    float alpha, kind, rad, cy, gpack = 0.0;
+    vec4 plate_fr = vec4(0.0);
+    float d = lg_sdf_t(p, alpha, kind, rad, cy, gpack, plate_fr);
+    float transparency = lg_unpack_t(gpack); // 「界面」菜单的透明度设置，0.5 = 默认的玻璃
     if (d > 48.0 * u) return c;
 
     if (d > 0.0) {
@@ -1286,7 +1371,19 @@ vec4 hook() {
     // visible over the blurred, darkened glass, so a large menu reads as transparent glass
     // rather than a sheet, while its rim and sheen stay at full strength
     // (2026-12-22: started at a quarter, raised to 0.45 at the user's request: more see-through)
-    float m = clamp(0.5 - d, 0.0, 1.0) * lg_strength * alpha * (panel ? 0.55 : 1.0);
+    float m = clamp(0.5 - d, 0.0, 1.0) * lg_strength * alpha * (panel ? 0.55 : 1.0) * lg_glass_keep(transparency) * lg_unpack_e(gpack);
+    // 2026-12-29: 往不透明调（透明度 < 50%）：同液态风格，底板换成纯色（固定颜色，见 lg_plate_flat），
+    // 并且整块盖住画面（菜单面板原来固定透出 45% 的画面）；上面的光泽和边缘高光线照旧叠在上面。
+    float solid = lg_plate_solid(transparency);
+    if (solid > 0.001) {
+        vec3 plain = lg_plate_flat();
+        if (lg_tone > 0.001) {
+            float plain_l = clamp(dot(plain, luma), 0.0, 1.0);
+            plain += lg_tone * 0.048 * (1.0 - plain_l * 0.72) * vec3(0.95, 0.98, 1.0);
+        }
+        g = mix(g, clamp(plain, 0.0, 1.0), solid);
+        m = mix(m, alpha, solid);
+    }
     // 自动压暗开启时：亮画面下把整块底板（含高光线）压在白字亮度以下，避免底板比白字亮
     if (lg_autodim == 1) g = min(g, vec3(mix(1.0, 0.82, dim_amt)));
     vec3 outc = pq ? lg_out(g, wn) : g;

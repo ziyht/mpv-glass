@@ -293,7 +293,7 @@ function TopBar:render()
 					Glass.shape(ass, Glass.color(disc, visibility), Glass.capsule, bg_ax, bg_ay, bg_bx, bg_by, bg_size / 2)
 			elseif glass then
 				Glass.plate(ass, bg_ax, bg_ay, bg_bx, bg_by, visibility, {
-					material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.top_bar_buttons), edge = glass_edge,
+					material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.top_bar_buttons), trans = glass_trans('top_bar_buttons'), effect = glass_effect('top_bar_buttons'), edge = glass_edge,
 					panel = true, -- 未悬停的底板与菜单同材质：不做上下渐变，比标题底板多透出画面（2026-12-25）
 				})
 			end
@@ -376,7 +376,7 @@ function TopBar:render()
 			elseif config.opacity.playlist_position > 0 then
 				Glass.plate(ass, rect.ax, rect.ay, rect.bx, rect.by, visibility, {
 					material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.playlist_position), radius = round(GLASS_RADIUS * tb_scale), panel = true,
-					edge = glass_edge, boost = is_hover and 1.35 or 1,
+					trans = glass_trans('playlist_position'), effect = glass_effect('playlist_position'), edge = glass_edge, boost = is_hover and 1.35 or 1,
 				})
 			end
 			ass:txt(rect.ax + (rect.bx - rect.ax) / 2, rect.ay + (rect.by - rect.ay) / 2, 5, formatted_text, opts)
@@ -420,7 +420,7 @@ function TopBar:render()
 
 				if config.opacity.title > 0 then
 					Glass.plate(ass, title_rect.ax, title_rect.ay, title_rect.bx, title_rect.by, visibility, {
-						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
+						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), trans = glass_trans('title'), effect = glass_effect('title'), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
 					})
 				end
 				local align = left_aligned and rect_ideal_width == rect_width and 6 or 4
@@ -447,7 +447,7 @@ function TopBar:render()
 				opts.clip = string.format('\\clip(%d, %d, %d, %d)', title_ax, title_ay, bx, by)
 				if config.opacity.title > 0 then
 					Glass.plate(ass, ax, title_ay, bx, by, visibility, {
-						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
+						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), trans = glass_trans('title'), effect = glass_effect('title'), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
 					})
 				end
 				local align = left_aligned and rect_ideal_width == rect_width and 6 or 4
@@ -492,7 +492,7 @@ function TopBar:render()
 				opts.clip = string.format('\\clip(%d, %d, %d, %d)', title_ax, title_ay, rect.bx, rect.by)
 				if config.opacity.title > 0 then
 					Glass.plate(ass, rect.ax, rect.ay, rect.bx, rect.by, visibility, {
-						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
+						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), trans = glass_trans('title'), effect = glass_effect('title'), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
 					})
 				end
 				local align = left_aligned and rect_ideal_width == rect_width and 6 or 4
@@ -506,7 +506,7 @@ function TopBar:render()
 				opts.clip = nil
 				if config.opacity.title > 0 then
 					Glass.plate(ass, time_ax, rect.ay, time_bx, rect.by, visibility, {
-						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
+						material = 'dark', band = true, owner = self, scale = glass_s, fill = Glass.fill_k(config.opacity.title), trans = glass_trans('title'), effect = glass_effect('title'), radius = round(GLASS_RADIUS * tb_scale), panel = true, edge = glass_edge,
 					})
 				end
 				ass:txt(time_ax + padding_half, rect.ay + self.chapter_size / 2, 4, remaining_human, opts)

@@ -372,6 +372,28 @@ function update_config()
 			return clamp(0, tonumber(value) or config.opacity[key], 1)
 		end
 	))
+	-- 2026-12-29: 「界面」菜单里用滑动条调过的透明度（存在 ui_glass.state 的 ui_trans_<项>；0 = 不透明，1 = 完全透明）
+	if UI_GLASS then
+		local conf_opacity = table_assign({}, config.opacity) -- conf 里的值
+		local liquid = package.loaded['lib/glass'].get_style() == 'liquid'
+		for _, key in ipairs(UI_OPACITY_ORDER) do
+			-- 液态风格下透明度到 UI_GLASS（50%，完整的玻璃）为止，经典风格下最多到 UI_GLASS_MAX
+			local t = math.min(tonumber(ui_state['ui_trans_' .. key]) or UI_GLASS, liquid and UI_GLASS or UI_GLASS_MAX)
+			if t then
+				local ratio = clamp(0, (1 - t) / (1 - UI_GLASS), 1 / (1 - UI_GLASS)) -- 默认透明度时为 1，往不透明调最大到 2
+				local follows = {key}
+				if key == 'slider' then follows = {key, 'slider_gauge', 'speed'} -- 音量条、音量刻度、速度条
+				elseif key == 'menu' then follows = {key, 'top_bar_buttons', 'title', 'playlist_position'} end -- 标题栏跟着菜单走（窗口按钮、标题胶囊、播放列表标记）
+				for _, k in ipairs(follows) do
+					-- 液态风格的玻璃底板（菜单、标题栏各项）：变不透明由着色器往底板里掺纯色，颜色深浅不变，所以不动填充值；
+					--   其它（时间轴、音量与速度，以及经典风格的底板）按比例加深填充
+					if not (UI_GLASS_KEYS[k] and liquid) then
+						config.opacity[k] = clamp(0, (conf_opacity[k] or 0) * ratio, 1)
+					end
+				end
+			end
+		end
+	end
 
 	-- Color
 	config.color = table_assign({}, config_defaults.color, serialize_key_value_list(options.color, function(value)
@@ -574,6 +596,7 @@ local function set_glass_style(value)
 	glass_settings.style = v
 	save_ui_state()
 	apply_glass_settings()
+	update_config() -- 液态 / 经典下透明度作用在填充上的方式不同（见 update_config 里的说明），切换风格后重算
 end
 local function set_glass_auto_dim(value)
 	local v = normalize_glass_auto_dim(value)
@@ -584,6 +607,108 @@ local function set_glass_auto_dim(value)
 end
 mp.register_script_message('set-glass-style', set_glass_style)
 mp.register_script_message('set-glass-auto-dim', set_glass_auto_dim)
+
+-- 2026-12-29: 「界面」菜单——UI 大小、各项透明度（滑动条，拖动实时生效），玻璃风格并在其中。
+--   改过的值存 ui_glass.state（ui_scale、ui_menu_scale、ui_trans_<项>、ui_effect_<项>）。透明度 t：0 = 不透明，UI_GLASS = 默认的玻璃效果，1 = 完全透明；
+--   玻璃效果强度 ui_effect_<项>：0 ~ 1，1 = 完整的玻璃效果
+--   （原来的 ui_opacity_<项> 是相反的含义「越大越不透明」，不再读取，下次保存状态时自然去掉）
+UI_OPACITY_ORDER = {'menu', 'timeline', 'slider'}
+UI_OPACITY_LABELS = {menu = '菜单栏', timeline = '时间轴', slider = '音量与速度'}
+UI_GLASS = 0.5
+UI_GLASS_MAX = 0.95 -- 透明度 100% 实际按 95% 生效：底板最多变得很淡，不会消失
+UI_GLASS_TRANS = 0.01 -- 透明度滑动条 1% 一档
+UI_GLASS_KEYS = {menu = true, top_bar_buttons = true, title = true, playlist_position = true} -- 交给玻璃着色器的底板（液态风格下着色器负责变不透明）
+-- 2026-12-30: 标题栏不单独设置，跟着菜单走（窗口按钮、标题胶囊、播放列表标记的底板都用菜单的值）
+local function ui_menu_key(key)
+	if key == 'title' or key == 'playlist_position' or key == 'top_bar_buttons' then return 'menu' end
+	return key
+end
+local function ui_transparency(key)
+	key = ui_menu_key(key)
+	-- 液态风格下透明度到 50% 为止（50% 就是完整的玻璃）：存着更大的值也按 50% 算
+	return math.min(tonumber(ui_state['ui_trans_' .. key]) or UI_GLASS, glass_style_liquid() and UI_GLASS or 1)
+end
+function glass_style_liquid() return package.loaded['lib/glass'].get_style() == 'liquid' end
+-- 「玻璃效果强度」滑动条只给交给着色器的底板（菜单、标题栏）；时间轴、音量与速度没有玻璃效果，只有透明度
+UI_EFFECT_ORDER = {'menu'}
+local function ui_effect(key)
+	key = ui_menu_key(key)
+	return clamp(0, tonumber(ui_state['ui_effect_' .. key]) or 1, 1)
+end
+local set_ui -- 先声明：滑动条的回调要用
+local function ui_slider(title, key, value, min, max, step, format)
+	return {title = title, hint = format(value), hint_max = format(max), value = 'ignore', keep_open = true,
+		slider = {min = min, max = max, step = step, value = value, format = format},
+		on_slide = function(v) set_ui(key, string.format('%.2f', v)) end}
+end
+function get_ui_menu_items()
+	local times = function(v) return (string.format('%.2f×', v):gsub('%.?0+×$', '×')) end
+	local items = {
+		ui_slider('控制栏大小', 'ui_scale', tonumber(ui_state.ui_scale) or 1, 0.7, 1.6, 0.05, times),
+		ui_slider('菜单栏大小', 'ui_menu_scale', tonumber(ui_state.ui_menu_scale) or 1, 0.7, 1.6, 0.05, times),
+	}
+	for _, key in ipairs(UI_OPACITY_ORDER) do
+		local hint = function(n) return round(n * 100) .. '%' end
+		-- 两个滑动条各管一件事：透明度（默认的玻璃，往下调成纯色不透明）和玻璃效果强度（100% = 默认，模糊、折射、提亮、
+		--   高光一起变弱；只有菜单与标题栏有）。透明度滑动条都是 0% ~ 100%：液态风格下 100% 就是完整的玻璃（没有更透明的
+		--   那一段，显示的值 / 存的值 = 2）；经典风格下 50% 是完整的玻璃，往上调到底板变得很淡
+		local liquid = glass_style_liquid()
+		local to_slider, to_store = function(t) return t end, function(p) return p end
+		if liquid then
+			-- 存的透明度要落在 0.01 的整数倍上（着色器从 lg_Ng 里拆透明度和玻璃效果强度时透明度只认两位小数），
+			-- 所以液态风格下滑动条 2% 一档（对应存的值 0.01）
+			to_slider = function(t) return t / UI_GLASS end
+			to_store = function(p) return round(p * UI_GLASS * 100) / 100 end
+		end
+		local shown = to_slider(ui_transparency(key))
+		items[#items + 1] = ui_slider(UI_OPACITY_LABELS[key] .. '透明度', 'ui_trans_' .. key, shown, 0, 1,
+			liquid and UI_GLASS_TRANS * 2 or UI_GLASS_TRANS, hint)
+		items[#items].on_slide = function(v) set_ui('ui_trans_' .. key, string.format('%.3f', to_store(v))) end
+		if itable_index_of(UI_EFFECT_ORDER, key) then
+			items[#items + 1] = ui_slider(UI_OPACITY_LABELS[key] .. '玻璃效果强度', 'ui_effect_' .. key, ui_effect(key), 0, 1, UI_GLASS_TRANS, hint)
+		end
+	end
+	items[#items + 1] = {title = '恢复默认大小与透明度', value = 'script-message-to ui_glass reset-ui', separator = true} -- 点击后菜单关闭，下次打开按默认值显示
+	items[#items + 1] = {title = '玻璃风格', items = get_glass_menu_items()}
+	return items
+end
+-- 底板交给着色器时带的透明度设置（Glass.plate 的 trans）：越小越不透明，越大越透明
+function glass_trans(key, v) return math.min(v or ui_transparency(key), UI_GLASS_MAX) end
+-- 玻璃效果设置（Glass.plate 的 effect）：0 ~ 1，1 = 完整的玻璃效果
+function glass_effect(key, v) return v or ui_effect(key) end
+function set_ui(key, value)
+	local key_part = key:match('^ui_trans_(.+)$') and 'ui_trans_' or (key:match('^ui_effect_(.+)$') and 'ui_effect_')
+	if key == 'ui_scale' or key == 'ui_menu_scale' then
+		local v = clamp(0.7, tonumber(value) or 1, 1.6)
+		ui_state[key] = v ~= 1 and string.format('%.2f', v) or nil
+		save_ui_state()
+		update_display_dimensions()
+	elseif key_part and UI_OPACITY_LABELS[key:sub(#key_part + 1)] then
+		local def = key_part == 'ui_trans_' and UI_GLASS or 1 -- 透明度默认 50%，玻璃效果强度默认 100%；等于默认值就不存
+		-- 液态风格下透明度滑动条 2% 一档，对应存的值 0.01）；等于默认值就不存
+		local v = round(clamp(0, tonumber(value) or def, 1) / 0.002) * 0.002
+		ui_state[key] = math.abs(v - def) > 0.001 and (string.format('%.3f', v):gsub('0+$', ''):gsub('%.$', '')) or nil
+		save_ui_state()
+		update_config()
+		request_render()
+	end
+end
+mp.register_script_message('set-ui', set_ui)
+mp.register_script_message('reset-ui', function()
+	ui_state.ui_scale, ui_state.ui_menu_scale = nil, nil
+	for _, key in ipairs(UI_OPACITY_ORDER) do
+		ui_state['ui_trans_' .. key], ui_state['ui_opacity_' .. key], ui_state['ui_effect_' .. key] = nil, nil, nil
+	end
+	save_ui_state()
+	update_config()
+	update_display_dimensions()
+end)
+SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = 'ui_scale'
+SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = 'ui_menu_scale'
+for _, key in ipairs(UI_OPACITY_ORDER) do
+	SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = 'ui_trans_' .. key
+	SUB_STATE_KEYS[#SUB_STATE_KEYS + 1] = 'ui_effect_' .. key
+end
 apply_glass_settings()
 
 -- 样式项写 ui_glass.state 并在 file-loaded 后重套。sub-delay 不在其中：延迟是每个文件各自的校正量，只作用于当前文件
@@ -1058,6 +1183,16 @@ state.topbar_playlist_scale = tiered_scale_opt(osd_h or 0, options.top_bar_playl
 	local speed_size = tiered.size(osd_h or 0, options.speed_slider_size_tiers)
 	state.speed_scale = speed_size and (state.hidpi_scale or 1) * speed_size / options.controls_size or nil
 	state.fhdr_font_size = tiered_px(osd_h or 0, options.fhdr_font_size_tiers)
+	-- 2026-12-29: 「界面」菜单里的字体大小（ui_glass.state 的 ui_scale，1 = 默认）：整体放大 / 缩小菜单、标题栏和控制栏
+	local ui_scale = tonumber(ui_state.ui_scale) or 1
+	state.menu_scale = state.menu_scale * (tonumber(ui_state.ui_menu_scale) or 1) -- 「界面」菜单里的菜单栏大小
+	if ui_scale ~= 1 then
+		state.topbar_scale, state.controls_scale = state.topbar_scale * ui_scale, state.controls_scale * ui_scale
+		for _, k in ipairs({'topbar_title_scale', 'topbar_icon_scale', 'topbar_playlist_scale'}) do
+			if state[k] then state[k] = state[k] * ui_scale end
+		end
+		state.fhdr_font_size = state.fhdr_font_size and state.fhdr_font_size * ui_scale or nil
+	end
 	state.radius = round(options.border_radius * state.scale)
 	local real_width, real_height = mp.get_osd_size()
 	if real_width <= 0 then return end
